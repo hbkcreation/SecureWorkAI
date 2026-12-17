@@ -55,3 +55,6 @@ config/alert_email.json
 
 # Local website allowlist and proxy backup (personal)
 config/allowed_websites.json
+
+# Local desktop release builds
+/release/

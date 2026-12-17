@@ -7,7 +7,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-import joblib
+from app.ml.predict import load_model
 import pandas as pd
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score, precision_score, recall_score
 
@@ -75,7 +75,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--model", type=Path, default=DEFAULT_MODEL_PATH)
     args = parser.parse_args(argv)
     bundle = load_dataset(args.dataset)
-    model = joblib.load(args.model)
+    model = load_model(args.model)
     metrics = evaluate_model(
         model,
         bundle.X_test,

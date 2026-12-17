@@ -86,6 +86,17 @@ class FakeSniffer:
 
 
 class LiveFlowAggregatorTests(unittest.TestCase):
+    def test_capacity_evicts_oldest_flow_and_bounds_active_state(self):
+        completed = []
+        aggregator = LiveFlowAggregator(max_active_flows=2, on_flow_completed=completed.append)
+        aggregator.process_packet(packet(timestamp=1.0, source_port=1001))
+        aggregator.process_packet(packet(timestamp=1.0, source_port=1002))
+        emitted = aggregator.process_packet(packet(timestamp=1.0, source_port=1003))
+        self.assertEqual(aggregator.active_flow_count, 2)
+        self.assertEqual(aggregator.capacity_eviction_count, 1)
+        self.assertEqual(emitted[0].finalized_reason, "capacity_eviction")
+        self.assertEqual(len(completed), 1)
+
     def test_bidirectional_flow_aggregates_counts_bytes_and_times(self) -> None:
         aggregator = LiveFlowAggregator(idle_timeout_seconds=30)
         aggregator.process_packet(packet(10, size=100))

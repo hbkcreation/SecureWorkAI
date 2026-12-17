@@ -8,7 +8,7 @@ import unittest
 from contextlib import redirect_stderr
 from pathlib import Path
 
-import joblib
+from app.ml.trusted import save_owned
 import pandas as pd
 
 from app.ml.offline_demo import DEMONSTRATION_LABEL, main, run_offline_demo
@@ -41,7 +41,7 @@ class OfflineDemoTests(unittest.TestCase):
         model = make_pipeline(features)
         model.fit(features, train["label"])
         model_path = root / "securework_ids.joblib"
-        joblib.dump(model, model_path)
+        save_owned(model, model_path)
         return dataset_dir, model_path
 
     def test_uses_serialized_pipeline_with_held_out_data_and_documented_labels(self) -> None:
@@ -65,7 +65,7 @@ class OfflineDemoTests(unittest.TestCase):
             mismatched = _fixture_frame(20).drop(columns=["id", "attack_cat", "label", "state"])
             model = make_pipeline(mismatched)
             model.fit(mismatched, _fixture_frame(20)["label"])
-            joblib.dump(model, model_path)
+            save_owned(model, model_path)
 
             with self.assertRaisesRegex(ValueError, "feature schema"):
                 run_offline_demo(dataset_dir, model_path)

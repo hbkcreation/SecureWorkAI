@@ -77,8 +77,15 @@ def app_icon_pixmap(app: WorkspaceApp, size: int = 40) -> QPixmap:
 class WorkspacePanel(QWidget):
     changed = Signal()  # emitted when the allowed-apps list changes
 
-    def __init__(self, config_path=None, discovered: list[WorkspaceApp] | None = None) -> None:
+    def __init__(self, config_path=None, discovered: list[WorkspaceApp] | None = None,
+                 can_manage=None, session=None) -> None:
+        from PySide6.QtCore import QThreadPool
         super().__init__()
+        self.session = session
+        self.job = None
+        self.pool = QThreadPool(self)
+        self.can_manage = can_manage or (lambda: True)
+        self.editable = self.can_manage()
         self.config_path = config_path or DEFAULT_CONFIG
         self.approved: list[WorkspaceApp] = load_workspace_apps(self.config_path)
         self._injected = discovered
@@ -94,6 +101,9 @@ class WorkspacePanel(QWidget):
         outer.addWidget(self.summary)
         hint = QLabel("Verify your work apps: switch an app on to allow it for work. Click an app's name to see "
                       "where it is installed.")
+        if session:
+            hint.setText("Administrator approval is bound to the executable version. "
+                         "Open apps can remain running after sign-out.")
         hint.setObjectName("muted")
         hint.setWordWrap(True)
         outer.addWidget(hint)
@@ -104,9 +114,9 @@ class WorkspacePanel(QWidget):
         mlay.setContentsMargins(14, 10, 14, 10)
         mcol = QVBoxLayout()
         mcol.setSpacing(0)
-        mtitle = QLabel("Monitor running apps")
+        mtitle = QLabel("Monitor running apps (alerts only)")
         mtitle.setObjectName("cardHeading")
-        self.monitor_note = QLabel("Off. When on, you get an alert if an app that is not allowed is running.")
+        self.monitor_note = QLabel("This checks running programs. Use SecureWork Team on the staff PC for Windows launch blocking.")
         self.monitor_note.setObjectName("muted")
         self.monitor_note.setWordWrap(True)
         mcol.addWidget(mtitle)
@@ -154,6 +164,16 @@ class WorkspacePanel(QWidget):
         return any(a.command.lower() == app.command.lower() for a in self.approved)
 
     def set_allowed(self, app: WorkspaceApp, allowed: bool) -> None:
+        if not self.can_manage():
+            QMessageBox.warning(self, "Not authorized", "Your account cannot change the approved app workspace.")
+            self._render()
+            return
+        if self.session:
+            if QMessageBox.question(self, "Change approval", f"Confirm this policy change for {app.command}?") == QMessageBox.Yes:
+                self._submit(app, allowed)
+            else:
+                self._render()
+            return
         self.approved = [a for a in self.approved if a.command.lower() != app.command.lower()]
         if allowed:
             self.approved.append(app)
@@ -227,6 +247,7 @@ class WorkspacePanel(QWidget):
         state = QLabel("On" if allowed else "Off")
         state.setObjectName("muted")
         toggle = Toggle(allowed)
+        toggle.setEnabled(self.editable)
         toggle.setToolTip("Allow this app" if not allowed else "Stop allowing this app")
         toggle.toggled.connect(lambda checked, a=app: self.set_allowed(a, checked))
         open_btn = QPushButton("Open")
@@ -252,7 +273,37 @@ class WorkspacePanel(QWidget):
         except OSError as exc:
             QMessageBox.warning(self, "Cannot open folder", str(exc))
 
+    def _submit(self, app, allowed=None):
+        from app.ui.database_panel import Job
+        if self.job or self.session.closed:
+            return
+        self.setEnabled(False)
+        self.summary.setText("Checking session and executable...")
+        self.job = Job(lambda: self.session.change(app, allowed))
+        self.job.result.ready.connect(self._finished, Qt.QueuedConnection)
+        self.pool.start(self.job)
+
+    def _finished(self, value, error):
+        self.job = None
+        if self.session.closed:
+            return
+        self.setEnabled(True)
+        self.approved = load_workspace_apps(self.config_path)
+        self._render()
+        if error:
+            self.summary.setText("Action rejected. Check access, file location and administrator approval.")
+        else:
+            self.changed.emit()
+
+    def shutdown(self):
+        self.pool.waitForDone()
+        if self.session:
+            self.session.close()
+
     def open_app(self, app: WorkspaceApp) -> None:
+        if self.session:
+            self._submit(app)
+            return
         try:
             launch(app, self.approved)
         except (PermissionError, FileNotFoundError, OSError) as exc:

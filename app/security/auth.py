@@ -15,10 +15,11 @@ from typing import Any
 
 from argon2 import PasswordHasher, extract_parameters
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from app.security.test_isolation import assert_safe_in_tests
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_ACCOUNT_STORE = PROJECT_ROOT / "data" / "accounts.json"
+DEFAULT_ACCOUNT_STORE = Path(os.environ.get("SECUREWORK_ACCOUNT_STORE_PATH", PROJECT_ROOT / "data" / "accounts.json"))
 ACCOUNT_DOCUMENT_VERSION = 1
 _USERNAME = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{2,63}$")
 _PASSWORD_HASHER = PasswordHasher()
@@ -44,7 +45,7 @@ class LocalAccountStore:
     """A local store containing only Argon2 encoded password hashes."""
 
     def __init__(self, path: str | Path = DEFAULT_ACCOUNT_STORE) -> None:
-        self.path = Path(path)
+        self.path = assert_safe_in_tests(path, purpose="credential storage")
 
     def status(self) -> AccountStoreStatus:
         """Return a non-sensitive readiness state without repairing storage."""

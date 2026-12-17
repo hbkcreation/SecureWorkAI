@@ -1,0 +1,5 @@
+﻿# Notification Management
+
+Schema v4 adds `alert_notifications`, keyed to an alert and protected by a unique dedupe key. It records channel, request/attempt times, queued/attempted/accepted/confirmed/failed/skipped state, bounded attempt count, and a safe diagnostic code. Existing asynchronous SMTP delivery reports state changes to the ledger when a persisted rule alert can be correlated. Repeated callbacks update one row; they do not create a notification storm.
+
+The existing `EmailNotifier` uses a bounded 64-item in-flight capacity, rate limits, and retries failures up to three attempts in a background thread. A full queue is reported and the item is dropped. SMTP passwords remain in memory/environment only. Tests use mock senders and do not send real mail. “Accepted” means accepted by the SMTP server; it does not confirm recipient delivery. Non-rule alerts that have no persisted alert relationship are not yet recorded in this ledger. Diagnostic codes contain only exception type names, never exception messages or credentials.

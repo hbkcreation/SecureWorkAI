@@ -1,5 +1,6 @@
 """Deterministic packet, flow, and capture-state tests without live capture."""
 import unittest
+from dataclasses import replace
 from types import SimpleNamespace
 
 from scapy.layers.inet import ICMP, IP, TCP, UDP
@@ -227,6 +228,53 @@ class AdapterMatchingRobustnessTests(unittest.TestCase):
         base.update(kw)
         return NetworkInterface(**base)
 
+    def _monitor(self, records, guid="{AAAA1111-2222-3333-4444-555566667777}"):
+        approval = USBAdapterStatus(
+            status=STATUS_APPROVED, detected=True, approved=True,
+            interface_guid=guid, mac_address="AABBCCDDEEFF", adapter_name="Some Vendor USB NIC",
+        )
+        return NetworkMonitor(
+            usb_checker=SimpleNamespace(check=lambda: approval),
+            interface_provider=lambda: records, sniffer_factory=FakeSniffer,
+        )
+
+    def test_virtual_interfaces_sharing_mac_do_not_inherit_approval(self):
+        real = self._iface(name="Wi-Fi 3")
+        virtual = [
+            self._iface(name=f"Local Area Connection* {n}", interface_id=guid,
+                        capture_name=rf"\Device\NPF_{guid}", description="Virtual NIC", approved=True)
+            for n, guid in enumerate(("{BBBB1111-2222-3333-4444-555566667777}",
+                                      "{CCCC1111-2222-3333-4444-555566667777}"), 14)
+        ]
+        records = [*virtual, real]
+        monitor = self._monitor(records)
+        self.assertEqual([i.name for i in monitor.discover_interfaces() if i.approved], ["Wi-Fi 3"])
+        records.remove(real)
+        with self.assertRaises(NetworkMonitorError):
+            monitor.start_capture(real)
+        records.append(real)
+        self.assertEqual(monitor.start_capture().capture_name, real.capture_name)
+        monitor.stop_capture()
+
+    def test_disagreement_or_missing_guid_fails_closed(self):
+        other = "{DDDD1111-2222-3333-4444-555566667777}"
+        for record in (self._iface(interface_id=other),
+                       self._iface(capture_name=rf"\Device\NPF_{other}"),
+                       self._iface(interface_id=None, capture_name="Wi-Fi 2"),
+                       self._iface(capture_name=r"\Device\NPF_Loopback")):
+            with self.subTest(record=record):
+                self.assertFalse(self._monitor([record]).discover_interfaces()[0].approved)
+        bare = self._iface().interface_id.strip("{}").lower()
+        self.assertTrue(self._monitor([self._iface(interface_id=None)], bare).discover_interfaces()[0].approved)
+        self.assertFalse(self._monitor([self._iface()], "malformed").discover_interfaces()[0].approved)
+
+    def test_ambiguous_guid_or_name_matches_approve_nothing(self):
+        real = self._iface()
+        for guid in (real.interface_id, None):
+            monitor = self._monitor([real, replace(real, name="Wi-Fi 4")], guid)
+            self.assertFalse(any(i.approved for i in monitor.discover_interfaces()))
+            self.assertIn("Multiple interfaces", monitor.selection_error)
+
     def test_matches_by_guid_or_mac_even_when_names_differ(self):
         from app.security.network_monitor import NetworkMonitor, _guid, _mac
         m = NetworkMonitor._matches_approved_interface
@@ -253,6 +301,7 @@ class AdapterMatchingRobustnessTests(unittest.TestCase):
         d = tempfile.mkdtemp()
         p = os.path.join(d, "p.json")
         for value, expected in ((True, True), (False, False), ("yes", False)):
-            json.dump({"approved_usb_wifi_adapters": [], "allow_unapproved_interface_monitoring": value}, open(p, "w"))
+            with open(p, "w", encoding="utf-8") as policy_file:
+                json.dump({"approved_usb_wifi_adapters": [], "allow_unapproved_interface_monitoring": value}, policy_file)
             self.assertIs(NetworkMonitor(usb_checker=USBAdapterChecker(policy_path=p)).override_active, expected)
         self.assertFalse(NetworkMonitor(usb_checker=USBAdapterChecker(policy_path=os.path.join(d, "missing.json"))).override_active)

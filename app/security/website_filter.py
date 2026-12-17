@@ -28,10 +28,11 @@ from collections import deque
 from pathlib import Path
 from typing import Callable
 from urllib.parse import urlsplit
+from app.security.test_isolation import assert_safe_in_tests
 
 logger = logging.getLogger(__name__)
-CONFIG_PATH = Path("config/allowed_websites.json")
-BACKUP_PATH = Path("data/proxy_backup.json")
+CONFIG_PATH = Path(os.environ.get("SECUREWORK_TEST_CONFIG_DIR", "config")) / "allowed_websites.json"
+BACKUP_PATH = Path(os.environ.get("SECUREWORK_TEST_DATA_DIR", "data")) / "proxy_backup.json"
 _LABEL = re.compile(r"^(?!-)[a-z0-9-]{1,63}(?<!-)$")
 
 
@@ -97,6 +98,7 @@ class FilterProxy:
         self.blocked_count = 0
         self.allowed_count = 0
         self._lock = threading.Lock()
+        self._active: dict[socket.socket, tuple[str, socket.socket]] = {}
 
     def start(self) -> int:
         server = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
@@ -106,7 +108,7 @@ class FilterProxy:
         server.settimeout(0.5)
         self._server, self.port = server, server.getsockname()[1]
         self._stop.clear()
-        threading.Thread(target=self._accept_loop, name="website-filter", daemon=True).start()
+        threading.Thread(target=self._accept_loop, args=(server,), name="website-filter", daemon=True).start()
         return self.port
 
     def stop(self) -> None:
@@ -117,15 +119,42 @@ class FilterProxy:
             except OSError:
                 pass
             self._server = None
+        self.disconnect_denied()
+
+    def disconnect_denied(self) -> int:
+        """Wake both directions of established tunnels when a destination loses access."""
+        with self._lock:
+            victims = [(client, host, upstream) for client, (host, upstream) in self._active.items()
+                       if self._stop.is_set() or not self._is_allowed(host)]
+            for client, host, upstream in victims:
+                self._active.pop(client, None)
+                if not self._stop.is_set():
+                    self.blocked_count += 1
+                    self.blocked.append((time.time(), host))
+        for client, _, upstream in victims:
+            for sock in (client, upstream):
+                try:
+                    sock.shutdown(socket.SHUT_RDWR)
+                except OSError:
+                    pass
+        return len(victims)
+
+    def _register(self, client, host, upstream) -> bool:
+        # DNS and connection establishment can race an administrator's policy change.
+        with self._lock:
+            if self._stop.is_set() or not self._is_allowed(host):
+                return False
+            self._active[client] = (host, upstream)
+            return True
 
     @property
     def running(self) -> bool:
         return self._server is not None and not self._stop.is_set()
 
-    def _accept_loop(self) -> None:
+    def _accept_loop(self, listener: socket.socket) -> None:
         while not self._stop.is_set():
             try:
-                conn, _addr = self._server.accept()
+                conn, _addr = listener.accept()
             except socket.timeout:
                 continue
             except OSError:
@@ -155,8 +184,10 @@ class FilterProxy:
                 if not self._permit(host, port):
                     return self._reply(client, 403, "Blocked by SecureWork AI")
                 upstream = self._open(host, port)
-                if upstream is None:
+                if not upstream:
                     return self._reply(client, 502, "Cannot reach site")
+                if not self._register(client, host, upstream):
+                    return self._reply(client, 403, "Permission withdrawn")
                 client.sendall(b"HTTP/1.1 200 Connection Established\r\n\r\n")
                 if rest:
                     upstream.sendall(rest)
@@ -168,25 +199,34 @@ class FilterProxy:
                 if not self._permit(host, port):
                     return self._reply(client, 403, "", page=_BLOCK_PAGE.format(host=html.escape(host)))
                 upstream = self._open(host, port)
-                if upstream is None:
+                if not upstream:
                     return self._reply(client, 502, "Cannot reach site")
+                if not self._register(client, host, upstream):
+                    return self._reply(client, 403, "Permission withdrawn")
                 path = (url.path or "/") + (f"?{url.query}" if url.query else "")
                 out = [f"{method} {path} {version}".encode("latin-1")]
-                has_host = False
+                # Use only the authority that passed policy, including for virtual hosts.
+                authority = f"[{host}]" if ":" in host else host
+                if port != 80:
+                    authority += f":{port}"
+                out.append(f"Host: {authority}".encode("ascii"))
                 for line in lines[1:]:
                     name = line.split(b":", 1)[0].strip().lower()
                     if name in (b"proxy-connection", b"proxy-authorization", b"connection", b"keep-alive"):
                         continue
-                    has_host = has_host or name == b"host"
+                    if name == b"host":
+                        continue
+                    if line.startswith((b" ", b"\t")) or b":" not in line:
+                        return self._reply(client, 400, "Bad request")
                     out.append(line)
-                if not has_host:
-                    out.append(f"Host: {url.netloc}".encode("latin-1"))
                 out.append(b"Connection: close")
                 upstream.sendall(b"\r\n".join(out) + b"\r\n\r\n" + rest)
             self._relay(client, upstream)
         except (OSError, ValueError):
             pass
         finally:
+            with self._lock:
+                self._active.pop(client, None)
             for s in (upstream, client):
                 if s is not None:
                     try:
@@ -328,7 +368,7 @@ class SystemProxy:
     def __init__(self, registry=None, backup_path: Path | str = BACKUP_PATH) -> None:
         self.supported = registry is not None or sys.platform == "win32"
         self._reg = registry if registry is not None else (_WinRegistry() if sys.platform == "win32" else None)
-        self.backup_path = Path(backup_path)
+        self.backup_path = assert_safe_in_tests(backup_path, purpose="proxy recovery configuration")
 
     def has_backup(self) -> bool:
         return self.backup_path.exists()
@@ -357,6 +397,8 @@ class SystemProxy:
             return True
         enable, server = self._reg.get("ProxyEnable"), self._reg.get("ProxyServer")
         return bool(enable and enable[1] == 1 and server and server[1] == f"127.0.0.1:{port}"
+                    and self._reg.get("ProxyOverride") == [REG_SZ, "localhost;127.0.0.1;::1"]
+                    and self._reg.get("AutoDetect") == [REG_DWORD, 0]
                     and not self._reg.get("AutoConfigURL"))
 
     def reapply(self, port: int) -> None:
@@ -383,7 +425,7 @@ class SystemProxy:
 class WebsiteFilterController:
     def __init__(self, config_path: Path | str = CONFIG_PATH, system_proxy: SystemProxy | None = None,
                  proxy_factory=FilterProxy) -> None:
-        self.config_path = Path(config_path)
+        self.config_path = assert_safe_in_tests(config_path, purpose="website configuration")
         self.system_proxy = system_proxy or SystemProxy()
         self._proxy_factory = proxy_factory
         self.proxy: FilterProxy | None = None
@@ -401,6 +443,8 @@ class WebsiteFilterController:
         except (OSError, ValueError, AttributeError):
             self.sites, self.want_enabled = [], False
         self._allowed = frozenset(self.sites)
+        if self.running:
+            self.proxy.disconnect_denied()
 
     def save(self) -> None:
         self.config_path.parent.mkdir(parents=True, exist_ok=True)
@@ -416,15 +460,22 @@ class WebsiteFilterController:
             return False, "That doesn't look like a website name. Try something like example.com."
         if domain in self.sites:
             return False, f"{domain} is already on the list."
-        self.sites = sorted([*self.sites, domain])
-        self._allowed = frozenset(self.sites)
-        self.save()
+        self._update_sites(sorted([*self.sites, domain]))
         return True, f"Added {domain} (and its subdomains)."
 
-    def remove_site(self, domain: str) -> None:
-        self.sites = [s for s in self.sites if s != domain]
-        self._allowed = frozenset(self.sites)
-        self.save()
+    def _update_sites(self, sites: list[str]) -> int:
+        old = self.sites
+        self.sites = sites
+        try:
+            self.save()
+        except OSError:
+            self.sites = old
+            raise
+        self._allowed = frozenset(sites)
+        return self.proxy.disconnect_denied() if self.running else 0
+
+    def remove_site(self, domain: str) -> int:
+        return self._update_sites([s for s in self.sites if s != domain])
 
     def is_allowed(self, host: str) -> bool:
         return host_allowed(host, self._allowed)
@@ -435,7 +486,7 @@ class WebsiteFilterController:
         return self.proxy is not None and self.proxy.running
 
     def enable(self) -> str:
-        if not self.sites:
+        if not self.sites and not self.want_enabled:
             raise ValueError("Add at least one allowed website first, otherwise every website would be blocked.")
         if not self.running:
             self.proxy = self._proxy_factory(self.is_allowed)
@@ -450,8 +501,14 @@ class WebsiteFilterController:
         else:
             note = (f"Filter running on 127.0.0.1:{self.proxy.port}. Automatic setup is Windows-only; "
                     "set your browser's proxy to that address to test it.")
-        self.want_enabled = True
-        self.save()
+        if not self.want_enabled:
+            self.want_enabled = True
+            try:
+                self.save()
+            except OSError:
+                self.want_enabled = False
+                self.disable(persist=False)
+                raise
         return note
 
     def disable(self, persist: bool = True) -> None:

@@ -1,0 +1,13 @@
+# D60-H desktop release
+
+Inspected the source release policy, direct pins and Windows lock. The existing environment satisfied all direct requirements. Three transitive versions differed. Updated narwhals, pycparser and python-dateutil to the tested installed versions using hashes from matching local wheels and compared their contents to installed files. A pip dry run resolved all 23 pinned distributions against a temporary offline wheel collection with hashes required. No packages were installed into or removed from the existing environment.
+
+First-run tests cover clean setup, invalid inputs, prior data, failed publication and explicit upgrades. The first upgrade fixture lacked its directory and was corrected. An independent interpreter exposed a test guard false positive. Excluding the guard's own frame fixed ordinary startup while keeping test mode and path protection. A child-process regression covers this case.
+
+An isolated copy passed startup with Python isolated mode in a new temporary directory, no inherited SecureWork overrides, no model, synthetic hidden-input prompts and offscreen Qt. The probe checks imported module origin, dependency versions, login, dashboard, Detection and Database navigation, all 21 administrator choices, nonempty Users, Health and Backups results, service backup and verification, revocation, worker stop and exit. Windows adapter enumeration and proxy restoration are mocked. The existing interpreter and environment are shared. No clean-machine download, driver installation or real email delivery is claimed.
+
+The builder uses a dedicated ignored release directory and an allowlist. It includes desktop code and tests, sanitized examples, current documentation, the smoke helper and dependency files. It omits the separate server prototype, historical notes, real configuration, logs, account files, data, environments, external packages and unauthorized ML assets. It scans text for selected secret formats, verifies the staged inventory, checks ZIP CRC and bytes, and requires both stage and extracted smoke checks before publishing. Pattern matching cannot guarantee absence of all secrets.
+
+The archive manifest lists every other member with size and digest. The adjacent SHA-256 file covers the entire ZIP, including the manifest. The final external delivery report supplies the exact published size and digest to avoid a self-referential archive.
+
+An initial extraction produced two additional skips because two real-icon tests relied on the optional Npcap installer. On Windows they now read the installed CPython executable when that installer is absent. The original icon header and rendered pixmap assertions remain in place.

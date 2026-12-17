@@ -1,4 +1,4 @@
-﻿"""Login screen for the SecureWork AI prototype."""
+"""Login screen for the SecureWork AI prototype."""
 import logging
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
@@ -7,15 +7,22 @@ from PySide6.QtWidgets import (
 )
 from app.ui import theme
 from app.ui.widgets import LogoMark
-from app.security.auth import AccountStoreStatus, account_store_status, authenticate
+from app.security.auth import AccountStoreStatus, LocalAccountStore, account_store_status
+from app.security.identity import IdentityService, authenticate_compatible
+from app.security.event_store import DEFAULT_EVENT_DB_PATH
 
 logger = logging.getLogger(__name__)
 
 
 class LoginWindow(QMainWindow):
-    def __init__(self, on_login_success) -> None:
+    def __init__(self, on_login_success, database_path=DEFAULT_EVENT_DB_PATH,
+                 account_store: LocalAccountStore | None = None) -> None:
         super().__init__()
         self._on_login_success = on_login_success
+        self.database_path = database_path
+        self.account_store = account_store or LocalAccountStore()
+        self.identity_service = IdentityService(database_path)
+        self.identity_session = None
         self.setWindowTitle("SecureWork AI | Sign in")
         self.setMinimumSize(900, 560)
 
@@ -74,6 +81,9 @@ class LoginWindow(QMainWindow):
         self.password = QLineEdit()
         self.password.setPlaceholderText("Enter your password")
         self.password.setEchoMode(QLineEdit.Password)
+        self.username.setAccessibleName("Username")
+        self.password.setAccessibleName("Password")
+        self.username.returnPressed.connect(self.password.setFocus)
         self.password.returnPressed.connect(self._login)
         for w in (ulabel, self.username, plabel, self.password):
             outer.addWidget(w)
@@ -100,17 +110,27 @@ class LoginWindow(QMainWindow):
         self._hero_foot.setStyleSheet(f"font-size: 12px; color: {theme.c('hero_sub')};")
 
     def _show_account_store_status(self) -> None:
-        status = account_store_status()
+        if self.identity_service.auth_source() == "database":
+            self.message.setText(" ")
+            return
+        status = account_store_status(account_store=self.account_store)
         if status is AccountStoreStatus.MISSING:
             self.message.setText("No local account is configured. Run the documented provisioning command.")
         elif status is AccountStoreStatus.UNAVAILABLE:
             self.message.setText("Local account storage is unavailable. Contact the administrator.")
 
     def _login(self) -> None:
-        if authenticate(self.username.text().strip(), self.password.text()):
+        result = authenticate_compatible(
+            self.username.text(), self.password.text(),
+            database_path=self.database_path, account_store=self.account_store,
+            identity_service=self.identity_service,
+        )
+        self.password.clear()
+        self.identity_session = result.session
+        if result.authenticated:
             logger.info("Local user authenticated successfully")
             self.message.setText(" ")
-            self._on_login_success()
+            self._on_login_success(result)
         else:
             logger.warning("Failed local login attempt")
             self.message.setText("Incorrect username or password.")

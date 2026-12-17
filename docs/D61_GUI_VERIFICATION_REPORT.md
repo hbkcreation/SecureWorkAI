@@ -1,0 +1,11 @@
+# D61 desktop review
+
+Inspected the login, dashboard, alert dialog, workspace and website panels, console, form builder, charts and theme helpers. The earlier sidebar left several unavailable actions clickable and the live ML counter suggested scoring could run. The dashboard now disables unavailable pages, supports Alt+1 through Alt+8, checks permission again on navigation, labels limited sessions, and shows the model state alongside disabled live inference. Website policy restoration at dashboard creation is restricted to accounts with that page. Existing forms, feedback, row selection, pagination, status messages, filters and confirmation paths are retained. The minimum dashboard size is reduced with scrolling for long pages.
+
+The authorized dashboard reads a snapshot of persisted event totals, open and critical alerts, SQLite integrity, foreign key violations and latest verified copy through a background job. Refresh it after changes. Card counts for the running capture are separate. Packet, flow and storage losses are shown individually. Inspection of actual captures found a misleading peak of one on an idle chart. The scaling floor now affects drawing only. Keyboard password focus and accessible login names are provided.
+
+The offscreen walk-through uses disposable Argon2id accounts, one synthetic restricted device, one synthetic critical rule alert, an administrator backup, mock interface discovery and an empty model directory. It checks authorized views, denial to a standard account, logout and pool cleanup. See academic_deliverables/screenshots for the real Qt window captures. The offscreen renderer required explicit local Segoe UI registration to display glyphs. No credential was captured. Tested dashboard resizing at 1440 by 960 and 1100 by 720. This is not physical monitor, screen-reader or real capture verification. Database management retains 14 functional areas and 21 views.
+
+Focused suite passed 22 tests and the screenshot case was repeated after visual review. Real delivery and proxy changes were excluded. An unavailable model in these captures is intentional.
+
+Final discovery ran 309 in 100.833 seconds. 308 passed and the Windows symlink privilege check skipped. No failures or errors.

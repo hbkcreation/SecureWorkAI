@@ -111,6 +111,8 @@ class FeatureCompatibilityReport:
     allow_compatible_predictions: bool = True
 
     def __post_init__(self) -> None:
+        if tuple(self.required_features) != MODEL_FEATURES:
+            raise ValueError("Expected the complete ordered UNSW contract")
         missing = set(self.required_features) - set(self.feature_mapping)
         extra = set(self.feature_mapping) - set(self.required_features)
         if missing or extra:
@@ -139,6 +141,6 @@ class FeatureCompatibilityReport:
     def assess(self, candidate_features: Mapping[str, object]) -> CompatibilityAssessment:
         missing = tuple(name for name in self.required_features if name not in candidate_features)
         blocked = self.blocked_feature_names
-        compatible = self.live_prediction_enabled and not missing
+        compatible = self.live_prediction_enabled and not missing and tuple(candidate_features) == MODEL_FEATURES
         reason = "All required features have verified live semantics." if compatible else "Live IDS inference unavailable: the saved model requires feature semantics the current extractor cannot reproduce."
         return CompatibilityAssessment(compatible, missing, blocked, reason)

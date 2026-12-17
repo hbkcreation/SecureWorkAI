@@ -12,6 +12,7 @@ IMPORTANT - read before relying on it:
 from __future__ import annotations
 
 import json
+import os
 import threading
 import time
 from collections import deque
@@ -19,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from pathlib import Path
 
-import joblib
+from app.ml.trusted import save_owned
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
 from sklearn.metrics import accuracy_score, confusion_matrix, f1_score
@@ -27,12 +28,14 @@ from sklearn.model_selection import train_test_split
 
 from app.security.flow_aggregator import CompletedFlow
 from app.security.traffic_filters import is_noise_destination
+from app.security.test_isolation import assert_safe_in_tests
 
 FEATURES = ["dur", "spkts", "dpkts", "sbytes", "dbytes", "rate", "smean", "dmean",
             "is_tcp", "is_udp", "byte_ratio", "pkt_ratio"]
 CLASSES = ["normal", "port_scan", "dos_flood", "data_exfiltration"]
-MODEL_PATH = Path("models/live_synthetic_rf.joblib")
-REPORT_PATH = Path("models/live_synthetic_report.json")
+_MODEL_DIR = Path(os.environ.get("SECUREWORK_TEST_MODEL_DIR", "models"))
+MODEL_PATH = _MODEL_DIR / "live_synthetic_rf.joblib"
+REPORT_PATH = _MODEL_DIR / "live_synthetic_report.json"
 # An attack label below this confidence is treated as normal: the model is synthetic-trained and
 # real traffic is often out of its depth, so weak guesses must not raise alerts.
 MIN_ATTACK_CONFIDENCE = 0.80
@@ -122,7 +125,7 @@ def train(model_path: Path = MODEL_PATH, report_path: Path = REPORT_PATH, seed: 
         "caveat": "Scores measure recovery of the synthetic generator, not real-world detection.",
     }
     Path(model_path).parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump({"model": clf, "features": FEATURES, "classes": list(clf.classes_)}, model_path, compress=3)
+    save_owned({"model": clf, "features": FEATURES, "classes": list(clf.classes_)}, model_path, compress=3)
     Path(report_path).write_text(json.dumps(report, indent=2))
     return report
 
@@ -144,7 +147,7 @@ class LiveMLAnalyzer:
 
     def __init__(self, model_path: Path = MODEL_PATH, max_events: int = 200, batch: bool = False,
                  max_pending: int = 5000) -> None:
-        self.model_path = Path(model_path)
+        self.model_path = assert_safe_in_tests(model_path, purpose="synthetic model")
         self._lock = threading.Lock()
         self._model = None
         self._events: deque[MLEvent] = deque(maxlen=max_events)
@@ -162,15 +165,19 @@ class LiveMLAnalyzer:
         return self._model is not None
 
     def load_or_train(self) -> str:
-        """Load the saved model, or train a fresh one (a few seconds) if none/invalid. Returns a status."""
+        """Experimental API only. Never overwrite a missing or untrusted local asset."""
+        from app.ml.trusted import load_owned
+        import tempfile
         try:
-            bundle = joblib.load(self.model_path)
+            bundle = load_owned(self.model_path, "live_synthetic_rf.joblib")
             if bundle["features"] != FEATURES:
                 raise ValueError("feature schema mismatch")
             status = "loaded"
-        except Exception:
-            train(self.model_path, self.model_path.with_name("live_synthetic_report.json"))
-            bundle = joblib.load(self.model_path)
+        except (FileNotFoundError, ValueError):
+            with tempfile.TemporaryDirectory() as root:
+                artifact = Path(root) / "experiment.joblib"
+                train(artifact, Path(root) / "report.json")
+                bundle = load_owned(artifact, "live_synthetic_rf.joblib")
             status = "trained"
         self._model = bundle["model"]
         self.error = None

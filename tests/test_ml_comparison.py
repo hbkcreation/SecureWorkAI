@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import joblib
+from app.ml.trusted import save_owned
 import pandas as pd
 
 from app.ml.comparison import (
@@ -70,7 +70,7 @@ class ComparisonHarnessTests(unittest.TestCase):
             metadata_path = root / "training_metadata.json"
             baseline = make_pipeline(split.X_train)
             baseline.fit(split.X_train, split.y_train)
-            joblib.dump(baseline, model_path)
+            save_owned(baseline, model_path)
             metadata_path.write_text(json.dumps({"metrics": {"training_time_seconds": 0.2}}))
             report = run_comparison(
                 split, selected_models=("extra_trees",), model_path=model_path,

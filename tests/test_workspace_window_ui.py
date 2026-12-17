@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+import sys
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -19,7 +20,9 @@ class WorkspacePanelTests(unittest.TestCase):
         cls.qapp = QApplication.instance() or QApplication([])
 
     def setUp(self):
-        self.cfg = os.path.join(tempfile.mkdtemp(), "w.json")
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.cfg = os.path.join(folder.name, "w.json")
         self.win = WorkspacePanel(self.cfg, discovered=APPS)
 
     def test_toggle_on_saves_and_enables_open(self):
@@ -67,20 +70,22 @@ class ExeIconTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         cls.qapp = QApplication.instance() or QApplication([])
+        # The source distribution excludes the optional driver installer.
+        cls.icon_fixture = cls.NPCAP if os.path.isfile(cls.NPCAP) else os.path.join(sys.base_prefix, "python.exe")
 
     def test_extracts_real_icon_from_exe(self):
         from app.security.exe_icon import extract_icon_ico
-        if not os.path.isfile(self.NPCAP):
-            self.skipTest("npcap installer not present")
-        ico = extract_icon_ico(self.NPCAP)
+        if os.name != "nt" and not os.path.isfile(self.icon_fixture):
+            self.skipTest("Windows PE icon fixture unavailable")
+        ico = extract_icon_ico(self.icon_fixture)
         self.assertIsNotNone(ico)
         self.assertEqual(ico[:4], b"\x00\x00\x01\x00")
 
     def test_pixmap_uses_exe_icon_not_letter_tile(self):
         from app.ui.workspace_window import _exe_icon_pixmap
-        if not os.path.isfile(self.NPCAP):
-            self.skipTest("npcap installer not present")
-        pm = _exe_icon_pixmap(self.NPCAP, 40)
+        if os.name != "nt" and not os.path.isfile(self.icon_fixture):
+            self.skipTest("Windows PE icon fixture unavailable")
+        pm = _exe_icon_pixmap(self.icon_fixture, 40)
         self.assertIsNotNone(pm)
         self.assertFalse(pm.isNull())
 

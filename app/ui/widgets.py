@@ -234,7 +234,7 @@ class Sparkline(QWidget):
         p.drawEllipse(pts[-1], 3.5, 3.5)
         p.setPen(_qc("muted"))
         p.setFont(QFont("Segoe UI", 9))
-        p.drawText(int(pad), 14, f"peak {peak:,.0f} {self._unit}   now {self._data[-1]:,.0f} {self._unit}")
+        p.drawText(int(pad), 14, f"peak {max(self._data):,.1f} {self._unit}   now {self._data[-1]:,.0f} {self._unit}")
 
 
 class KpiCard(QFrame):
@@ -252,6 +252,7 @@ class KpiCard(QFrame):
         self.value.setObjectName("kpiValue")
         self.note = QLabel(" ")
         self.note.setObjectName("bigNote")
+        self.note.setWordWrap(True)
         self.bar = QFrame()
         self.bar.setFixedHeight(3)
         lay.addWidget(self.title)

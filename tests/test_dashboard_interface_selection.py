@@ -67,6 +67,7 @@ class DashboardInterfaceSelectionTests(unittest.TestCase):
             start_monitoring_button=QPushButton(),
             stop_monitoring_button=QPushButton(),
             queued=False,
+            _require_permission=lambda _permission: True,
         )
         dashboard.network_interface_combo.addItem("WAN Miniport [not approved]", unapproved)
         dashboard._run_network_action = lambda *_args, **_kwargs: setattr(dashboard, "queued", True)

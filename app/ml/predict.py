@@ -2,14 +2,15 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+import os
 from pathlib import Path
 from typing import Any
 
-import joblib
+from app.ml.trusted import load_owned
 import pandas as pd
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_MODEL_PATH = PROJECT_ROOT / "models" / "securework_ids.joblib"
+DEFAULT_MODEL_PATH = Path(os.environ.get("SECUREWORK_IDS_MODEL_PATH", PROJECT_ROOT / "models" / "securework_ids.joblib"))
 CLASS_NAMES = {0: "Normal", 1: "Attack"}
 
 
@@ -25,7 +26,7 @@ def load_model(model_path: str | Path = DEFAULT_MODEL_PATH) -> Any:
     path = Path(model_path)
     if not path.is_file():
         raise FileNotFoundError(f"SecureWork IDS model not found: {path}")
-    model = joblib.load(path)
+    model = load_owned(path)
     if not callable(getattr(model, "predict", None)):
         raise ValueError(f"Model artifact does not provide predict(): {path}")
     return model

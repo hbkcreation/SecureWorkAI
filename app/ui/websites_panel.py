@@ -14,9 +14,10 @@ from app.ui.widgets import Toggle, card
 class WebsitesPanel(QWidget):
     tampered = Signal()   # something changed the proxy setting and we put it back
 
-    def __init__(self, controller: WebsiteFilterController | None = None) -> None:
+    def __init__(self, controller: WebsiteFilterController | None = None, can_manage=None) -> None:
         super().__init__()
         self.controller = controller or WebsiteFilterController()
+        self.can_manage = can_manage or (lambda: True)
         outer = QVBoxLayout(self)
         outer.setContentsMargins(0, 0, 8, 0)
         outer.setSpacing(14)
@@ -41,10 +42,9 @@ class WebsitesPanel(QWidget):
         row.addWidget(self.toggle)
         outer.addWidget(mon)
 
-        note = QLabel("Works for browsers that use the Windows proxy settings (Edge, Chrome and Firefox by default). "
-                      "It is not a firewall: other programs, or someone changing the proxy setting by hand, can get around "
-                      "it, and SecureWork AI will notice and switch it back. HTTPS pages are checked by site name only; "
-                      "their content is never read.")
+        note = QLabel("The filter controls new requests through the Windows proxy. Removing a website also closes "
+                      "its active proxy connections. Cached pages can stay visible. Apps that ignore the proxy "
+                      "need a managed Windows policy. HTTPS content stays private.")
         note.setObjectName("muted")
         note.setWordWrap(True)
         outer.addWidget(note)
@@ -99,9 +99,12 @@ class WebsitesPanel(QWidget):
 
     # ---- state
     def apply_saved_state(self) -> None:
-        """Called at start-up: recover from a crash, then re-enable if it was on and there are sites."""
+        """Apply the saved local policy independently of permission to edit it."""
         self.controller.recover()
-        if self.controller.want_enabled and self.controller.sites:
+        editable = self.can_manage()
+        for control in (self.toggle, self.add_button, self.input, self.restore_button):
+            control.setEnabled(editable)
+        if self.controller.want_enabled:
             try:
                 note = self.controller.enable()
                 self._set_toggle(True)
@@ -117,6 +120,10 @@ class WebsitesPanel(QWidget):
         self.toggle.update()
 
     def _toggled(self, on: bool) -> None:
+        if not self.can_manage():
+            self._set_toggle(self.controller.running)
+            self.message.setText("Only the administrator can change website filtering.")
+            return
         try:
             if on:
                 if not self.controller.sites:
@@ -132,19 +139,40 @@ class WebsitesPanel(QWidget):
             QMessageBox.warning(self, "Website blocking", str(exc))
 
     def add_clicked(self) -> None:
-        ok, msg = self.controller.add_site(self.input.text())
+        if not self.can_manage():
+            self.message.setText("Your account cannot change the allowed website list.")
+            return
+        try:
+            ok, msg = self.controller.add_site(self.input.text())
+        except OSError:
+            self.message.setText("Could not save. Website permissions are unchanged.")
+            return
         self.message.setText(msg)
         if ok:
+            if self.controller.running:
+                self.status_label.setText("On. Only listed websites and their subdomains are allowed through the proxy.")
             self.input.clear()
             self._render_sites()
 
     def remove(self, domain: str) -> None:
-        self.controller.remove_site(domain)
-        if not self.controller.sites and self.controller.running:  # an empty list would block everything
-            self.toggle.setChecked(False)
+        if not self.can_manage():
+            self.message.setText("Your account cannot change the allowed website list.")
+            return
+        try:
+            disconnected = self.controller.remove_site(domain)
+        except OSError:
+            self.message.setText("Could not save. Website permissions are unchanged.")
+            return
+        self.message.setText(f"Removed {domain}. Closed {disconnected} proxy connections.")
+        if self.controller.is_allowed(domain):
+            self.message.setText(f"{domain} is still permitted by a parent domain on the list.")
+        if not self.controller.sites and self.controller.running:
+            self.status_label.setText("On. All proxied websites are blocked until you add a website or turn filtering off.")
         self._render_sites()
 
     def restore_clicked(self) -> None:
+        if not self.can_manage():
+            return
         self.controller.disable()
         self._set_toggle(False)
         self.status_label.setText("Off. Your original internet settings were put back.")
@@ -157,7 +185,7 @@ class WebsitesPanel(QWidget):
                 w.setParent(None)
                 w.deleteLater()
         if not self.controller.sites:
-            empty = QLabel("No allowed websites yet. Add the sites your work needs, then switch blocking on.")
+            empty = QLabel("No allowed websites yet. Add the sites your work needs.")
             empty.setObjectName("muted")
             empty.setWordWrap(True)
             self.list_layout.addWidget(empty)
@@ -171,6 +199,7 @@ class WebsitesPanel(QWidget):
             sub = QLabel("and its subdomains")
             sub.setObjectName("muted")
             rm = QPushButton("Remove")
+            rm.setEnabled(self.can_manage())
             rm.setObjectName("smallButton")
             rm.clicked.connect(lambda _=False, d=domain: self.remove(d))
             lay.addWidget(name)

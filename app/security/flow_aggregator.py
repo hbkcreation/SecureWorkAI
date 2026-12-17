@@ -313,15 +313,20 @@ class LiveFlowAggregator:
         self,
         idle_timeout_seconds: float = 30.0,
         on_flow_completed: Callable[[CompletedFlow], None] | None = None,
+        max_active_flows: int = 100_000,
     ) -> None:
         if idle_timeout_seconds <= 0:
             raise ValueError("idle_timeout_seconds must be positive.")
+        if type(max_active_flows) is not int or max_active_flows < 1:
+            raise ValueError("max_active_flows must be a positive integer.")
         self.idle_timeout_seconds = float(idle_timeout_seconds)
         self.on_flow_completed = on_flow_completed
+        self.max_active_flows = max_active_flows
         self._lock = threading.RLock()
         self._active: OrderedDict[BidirectionalFlowKey, _ActiveFlow] = OrderedDict()  # oldest activity first
         self._completed_count = 0
         self._malformed_count = 0
+        self._capacity_eviction_count = 0
 
     @property
     def active_flow_count(self) -> int:
@@ -338,12 +343,18 @@ class LiveFlowAggregator:
         with self._lock:
             return self._malformed_count
 
+    @property
+    def capacity_eviction_count(self) -> int:
+        with self._lock:
+            return self._capacity_eviction_count
+
     def reset(self) -> None:
         """Start a clean per-monitoring-session aggregate."""
         with self._lock:
             self._active.clear()
             self._completed_count = 0
             self._malformed_count = 0
+            self._capacity_eviction_count = 0
 
     def process_packet(self, packet: PacketRecord) -> tuple[CompletedFlow, ...]:
         """Add one metadata record and emit any flows expired by this packet."""
@@ -372,6 +383,10 @@ class LiveFlowAggregator:
 
             flow = self._active.get(key)
             if flow is None:
+                if len(self._active) >= self.max_active_flows:
+                    oldest_key = next(iter(self._active))
+                    emitted.append(self._finish_locked(oldest_key, "capacity_eviction"))
+                    self._capacity_eviction_count += 1
                 flow = _ActiveFlow(
                     flow_id=uuid.uuid4().hex,
                     source_endpoint=source,

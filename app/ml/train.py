@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
 
-import joblib
+from app.ml.trusted import save_owned
 import pandas as pd
 import sklearn
 
@@ -55,7 +55,7 @@ def train_and_save(
 
     model_file.parent.mkdir(parents=True, exist_ok=True)
     metadata_file.parent.mkdir(parents=True, exist_ok=True)
-    joblib.dump(pipeline, model_file)
+    save_owned(pipeline, model_file)
     categorical, numerical = _feature_types(bundle.X_train)
     metadata: dict[str, Any] = {
         "dataset_name": "UNSW-NB15",

@@ -17,6 +17,7 @@ from app.security.feature_compatibility import (
     MODEL_FEATURES,
 )
 from app.security.flow_aggregator import CompletedFlow
+from app.security.test_isolation import assert_safe_in_tests
 
 logger = logging.getLogger(__name__)
 
@@ -119,7 +120,7 @@ class IDSService:
         model_loader=load_phase4_model,
         event_store=None,
     ) -> None:
-        self.model_path = Path(model_path)
+        self.model_path = assert_safe_in_tests(model_path, purpose="IDS model")
         self.compatibility = compatibility or FeatureCompatibilityReport()
         self._model_loader = model_loader
         if event_store is None:
@@ -272,9 +273,11 @@ class IDSService:
 
             with self._lock:
                 self._events.append(event)
+                del self._events[:-1000]
 
             try:
-                self.event_store.save_event(event)
+                save_detection = getattr(self.event_store, "save_detection_event", self.event_store.save_event)
+                save_detection(event)
             except Exception:
                 logger.exception(
                     "Failed to save security event to SQLite"
@@ -318,6 +321,8 @@ class IDSService:
             raise ModelUnavailableError("IDS model is unavailable.")
 
         prediction: Prediction = predict_with_pipeline(clean, model=model)[0]
+        if prediction.probability is not None and not 0 <= prediction.probability <= 1:
+            raise MalformedFeatureError("Prediction confidence out of range.")
         return IDSResult(
             flow_id=flow_id,
             prediction=prediction.label,

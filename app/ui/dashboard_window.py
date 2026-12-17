@@ -8,15 +8,17 @@ from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QApplication, QCheckBox, QComboBox, QFrame, QGraphicsOpacityEffect, QGridLayout, QHBoxLayout, QLabel,
     QLineEdit, QMainWindow, QPushButton, QListWidget, QListWidgetItem, QScrollArea, QStackedWidget,
-    QVBoxLayout, QWidget,
+    QVBoxLayout, QWidget, QMessageBox,
 )
 from app.ml.predict import DEFAULT_MODEL_PATH
 from app.security.flow_aggregator import LiveFlowAggregator
+from app.ml.session_anomaly import BASELINE, SessionAnomaly
 from app.security.ids_service import FeatureCompatibilityError, IDSService
+from app.security.event_store import DEFAULT_EVENT_DB_PATH, SecurityEventStore
 from app.security.network_monitor import NetworkInterface, NetworkMonitor
 from app.security.packet_pipeline import PacketPipeline
 from app.security.rule_ids import ProtocolCounter, RuleBasedIDS
-from app.ml.live_synthetic import LiveMLAnalyzer
+from app.ml.live_synthetic import LiveMLAnalyzer, MODEL_PATH as DEFAULT_SYNTHETIC_MODEL_PATH
 from app.security.alert_email import (EmailConfig, EmailNotifier, load_config as load_email_config,
                                       save_config as save_email_config, valid_email)
 from app.security.app_monitor import check_running, running_exe_names
@@ -24,11 +26,17 @@ from app.security.remediation import AlertInfo
 from app.security.verification import VerificationState, is_fully_verified, run_checks
 from app.ui.alert_dialog import AlertDialog
 from app.ui.websites_panel import WebsitesPanel
+from app.security.website_filter import (WebsiteFilterController, SystemProxy,
+                                         BACKUP_PATH as DEFAULT_PROXY_BACKUP_PATH,
+                                         CONFIG_PATH as DEFAULT_WEBSITE_CONFIG_PATH)
 from app.ui.workspace_window import WorkspacePanel
 from app.ui import theme
+from app.ui.database_panel import DatabasePanel
 from app.ui.protocol_chart import ProtocolPieChart
 from app.ui.widgets import Avatar, KpiCard, LogoMark, Sparkline, Toggle, card, make_chip, set_chip
 from app.security.usb_checker import USBAdapterChecker, USBAdapterStatus, STATUS_APPROVED
+from app.security.device_management import DeviceManagementService, NetworkMetadataStore
+from app.security.security_operations import SecurityOperationsService
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +99,10 @@ class _ActionWorker(QRunnable):
             logger.debug("Discarding background action result after dashboard teardown")
 
 
+NAV_ACCESS = ("dashboard.view", "network_metadata.view", "events.view", "workspace.manage",
+              "website_filter.manage", "alerts.view", "usb_policy.manage", "events.view")
+
+
 class DashboardWindow(QMainWindow):
     def __init__(
         self,
@@ -98,13 +110,42 @@ class DashboardWindow(QMainWindow):
         usb_checker: USBAdapterChecker | None = None,
         network_monitor: NetworkMonitor | None = None,
         username: str = "",
+        identity_service=None,
+        identity_session=None,
+        database_path=DEFAULT_EVENT_DB_PATH,
+        workspace_config_path=None,
+        website_config_path=None,
+        email_config_path=None,
+        ids_model_path=DEFAULT_MODEL_PATH,
+        synthetic_model_path=DEFAULT_SYNTHETIC_MODEL_PATH,
+        proxy_backup_path=DEFAULT_PROXY_BACKUP_PATH,
     ) -> None:
         super().__init__()
         self._on_logout = on_logout
+        self.identity_service = identity_service
+        self.identity_session = identity_session
+        self.database_path = database_path
+        self.device_service = DeviceManagementService(database_path, identity_service) if identity_service is not None else None
+        self.network_metadata_store = NetworkMetadataStore(database_path, identity_service) if identity_service is not None else None
+        self.security_operations = (SecurityOperationsService(database_path, identity_service)
+                                    if identity_service is not None else None)
+        self._observed_usb_device_id = None
+        self._monitoring_session_id = None
+        self._monitor_packet_start = 0
+        self.workspace_config_path = workspace_config_path
+        self.website_config_path = website_config_path or DEFAULT_WEBSITE_CONFIG_PATH
+        self.proxy_backup_path = proxy_backup_path
         self._usb_checker = usb_checker or USBAdapterChecker()
         self.network_monitor = network_monitor or NetworkMonitor(usb_checker=self._usb_checker)
-        self.ids_service = IDSService(DEFAULT_MODEL_PATH)
-        self.ml_analyzer = LiveMLAnalyzer()
+        self.ids_service = IDSService(ids_model_path, event_store=SecurityEventStore(database_path))
+        from pathlib import Path
+        self._offline_paths = (Path(ids_model_path), Path(synthetic_model_path))
+        self._offline_job = None
+        self.ml_analyzer = LiveMLAnalyzer(synthetic_model_path)
+        self.live_ml = SessionAnomaly()
+        self._live_permission_check = 0.0
+        self._live_allowed = False
+        self._offline_chip = ("Offline ML", "")
         self.flow_aggregator = LiveFlowAggregator(on_flow_completed=self._on_flow_completed)
         self.rule_ids = RuleBasedIDS()
         self.protocol_counter = ProtocolCounter()
@@ -117,10 +158,16 @@ class DashboardWindow(QMainWindow):
         self._packet_callback = self.packet_pipeline.submit  # capture thread only enqueues
         self.network_monitor.add_packet_callback(self._packet_callback)
         self._logged_rule_alerts = 0
-        self.email_config = load_email_config()
-        self.email_notifier = EmailNotifier(lambda: self.email_config)
+        self.email_config_path = email_config_path
+        self.email_config = load_email_config(email_config_path) if email_config_path else load_email_config()
+        self.email_notifier = EmailNotifier(lambda: self.email_config, on_delivery=self._record_email_delivery)
         if self.email_notifier.configured:
             self.email_notifier.status = f"Email alerts: set up for {self.email_config.recipient}"
+        self.writer = None
+        if self.security_operations and self.identity_session and self._require_permission("network.capture.manage"):
+            from app.security.detection_writer import DetectionWriter
+            self.writer = DetectionWriter(self.security_operations, self.email_notifier)
+            self.rule_ids.on_alert = self.writer.submit
         self.alert_history: list[AlertInfo] = []
         self._alert_seen: dict = {}
         self._alert_dialogs: list = []
@@ -135,6 +182,8 @@ class DashboardWindow(QMainWindow):
         self._ids_model_worker: _ActionWorker | None = None
         self._action_workers: set[_ActionWorker] = set()
         self._event_history_worker: _ActionWorker | None = None
+        self._device_summary_worker: _ActionWorker | None = None
+        self._metadata_refresh_worker: _ActionWorker | None = None
         self._persisted_events = ()
         self._latest_usb_status: USBAdapterStatus | None = None
         self._active_action_worker: _ActionWorker | None = None
@@ -144,9 +193,13 @@ class DashboardWindow(QMainWindow):
         self._close_pending = False
         self._thread_pool = QThreadPool.globalInstance()
         self.setWindowTitle("SecureWork AI | Dashboard")
-        self.setMinimumSize(1100, 720)
+        self.setMinimumSize(990, 660)
+        self.resize(1320, 850)
+        self._health_job = None
         self._build_ui(username)
-        self.websites_panel.apply_saved_state()
+        if self._nav_buttons[4].isEnabled() or (self.identity_session and self.websites_panel.controller.want_enabled):
+            self.websites_panel.apply_saved_state()
+        self._refresh_health()
         theme.signals.changed.connect(self._on_theme_changed)
 
         self._app_monitor_timer = QTimer(self)
@@ -155,7 +208,18 @@ class DashboardWindow(QMainWindow):
         self._network_timer.timeout.connect(self._refresh_network_snapshot)
         self._network_timer.start(400)
         self._load_ids_model()
-        self._load_recent_events()
+        if self.identity_service is None or (self.identity_session and self._require_permission("events.view")):
+            self._load_recent_events()
+        self._refresh_device_summary()
+        self._device_summary_timer = QTimer(self)
+        self._device_summary_timer.setInterval(30_000)
+        self._device_summary_timer.timeout.connect(self._refresh_device_summary)
+        self._device_summary_timer.start()
+        self._metadata_timer = QTimer(self)
+        self._metadata_timer.setInterval(15_000)
+        self._metadata_timer.timeout.connect(self._refresh_network_metadata)
+        self._metadata_timer.start()
+        self._refresh_network_metadata()
         self._refresh_system_status()
         self.refresh_usb_status()
         self.refresh_network_interfaces()
@@ -189,7 +253,7 @@ class DashboardWindow(QMainWindow):
         sb.addLayout(brand_row)
         sb.addSpacing(22)
         self._nav_buttons: list[QPushButton] = []
-        for index, label in enumerate(["Overview", "Network", "Detection", "Apps", "Websites", "Alerts", "System"]):
+        for index, label in enumerate(["Overview", "Network", "Detection", "Apps", "Websites", "Alerts", "System", "Database"]):
             btn = QPushButton(label)
             btn.setObjectName("navButton")
             btn.setCheckable(True)
@@ -220,7 +284,7 @@ class DashboardWindow(QMainWindow):
         top.addStretch(1)
         self.chip_capture = make_chip("Capture: stopped")
         self.chip_rules = make_chip("Rule IDS: idle")
-        self.chip_ml = make_chip("ML: off")
+        self.chip_ml = make_chip("Offline ML")
         for chip in (self.chip_capture, self.chip_rules, self.chip_ml):
             top.addWidget(chip)
         top.addSpacing(8)
@@ -236,7 +300,8 @@ class DashboardWindow(QMainWindow):
         who.setSpacing(0)
         name_label = QLabel(username or "Signed in")
         name_label.setStyleSheet("font-weight:600;")
-        role_label = QLabel("Signed in")
+        role_label = QLabel("Session active" if self.identity_session else "Limited access")
+        self.theme_toggle.setAccessibleName("Dark mode")
         role_label.setObjectName("muted")
         who.addWidget(name_label, alignment=Qt.AlignRight)
         who.addWidget(role_label, alignment=Qt.AlignRight)
@@ -249,20 +314,48 @@ class DashboardWindow(QMainWindow):
         self.pages.addWidget(self._scroll(self._page_overview()))
         self.pages.addWidget(self._scroll(self._page_network()))
         self.pages.addWidget(self._scroll(self._page_detection()))
-        self.workspace_panel = WorkspacePanel()
+        from app.security.workspace_apps import WorkspaceSession, DEFAULT_CONFIG
+        session = WorkspaceSession(self.identity_service,self.identity_session,
+                                   self.workspace_config_path or DEFAULT_CONFIG) if self.identity_service else None
+        self.workspace_panel = WorkspacePanel(
+            config_path=self.workspace_config_path,
+            can_manage=lambda: self._require_permission("users.manage"), session=session)
         self.workspace_panel.changed.connect(self._on_allowlist_changed)
         self.workspace_panel.monitor_toggle.toggled.connect(self._toggle_app_monitor)
         self.pages.addWidget(self.workspace_panel)
-        self.websites_panel = WebsitesPanel()
+        website_controller = WebsiteFilterController(
+            config_path=self.website_config_path,
+            system_proxy=SystemProxy(backup_path=self.proxy_backup_path),
+        )
+        self.websites_panel = WebsitesPanel(
+            controller=website_controller,
+            can_manage=lambda: self._require_permission("website_filter.manage"))
         self.websites_panel.tampered.connect(lambda: self.raise_alert(AlertInfo(
             "WEBSITE_FILTER", "medium", "Website filter setting was changed",
             "The Windows proxy setting was changed and has been switched back.", "system", "proxy")))
         self.pages.addWidget(self.websites_panel)
         self.pages.addWidget(self._scroll(self._page_alerts()))
         self.pages.addWidget(self._scroll(self._page_system()))
+        self.database_panel = DatabasePanel(self.ids_service.event_store,
+                                            self.identity_service, self.identity_session)
+        self.database_panel.email_requested.connect(lambda: self._show_page(5))
+        self.pages.addWidget(self.database_panel)
         main.addWidget(self.pages, 1)
         outer.addLayout(main, 1)
         self.setCentralWidget(root)
+        if self.identity_service:
+            grants = {"dashboard.view"}
+            if self.identity_session:
+                try:
+                    grants = self.database_panel.console.permissions()
+                except Exception:
+                    logger.warning("Could not read navigation permissions")
+            for i, button in enumerate(self._nav_buttons):
+                enabled = NAV_ACCESS[i] in grants
+                button.setEnabled(enabled)
+                button.setShortcut(f"Alt+{i+1}")
+                button.setToolTip(f"Alt+{i+1}" if enabled else "Unavailable for this account")
+            self.health_refresh.setEnabled({"database.health.view", "alerts.view", "events.view"} <= grants)
         self._show_page(0)
 
     @staticmethod
@@ -277,10 +370,34 @@ class DashboardWindow(QMainWindow):
         self.signal_feed.clear()  # re-colour the feed for the new theme on the next refresh
         self._refresh_overview()
 
+    def _require_permission(self, permission: str) -> bool:
+        """Enforce identity permissions at dashboard operation entry points.
+
+        Legacy-source users can view the dashboard during transition, but privileged
+        actions require a database-backed identity session.
+        """
+        if self.identity_session is None:
+            return self.identity_service is None or permission == "dashboard.view"
+        try:
+            self.identity_service.require_permission(self.identity_session, permission)
+            return True
+        except Exception:
+            logger.warning("Dashboard operation denied by identity policy")
+            return False
+
     def _show_page(self, index: int) -> None:
-        names = ["Overview", "Network", "Detection", "Apps", "Websites", "Alerts", "System"]
+        names = ["Overview", "Network", "Detection", "Apps", "Websites", "Alerts", "System", "Database"]
+        permissions = NAV_ACCESS
+        if not 0 <= index < len(names) or not self._require_permission(permissions[index]):
+            return
         self.pages.setCurrentIndex(index)
         self.page_title.setText(names[index])
+        if index == 2 and not self._offline_job and not self.offline_run.isEnabled():
+            self._offline_status()
+        if index == 5:
+            self._refresh_persisted_alerts()
+        if index == 7:
+            self.database_panel.reset()
         for i, btn in enumerate(self._nav_buttons):
             btn.setChecked(i == index)
         if hasattr(self, "_network_timer"):
@@ -306,10 +423,32 @@ class DashboardWindow(QMainWindow):
         self.kpi_packets = KpiCard("Packets captured", "accent")
         self.kpi_flows = KpiCard("Flows completed", "ok")
         self.kpi_rules = KpiCard("Rule alerts", "warn")
-        self.kpi_ml = KpiCard("ML flagged flows", "bad")
+        self.kpi_ml = KpiCard("Live ML", "muted")
         for k in (self.kpi_packets, self.kpi_flows, self.kpi_rules, self.kpi_ml):
             row.addWidget(k)
         lay.addLayout(row)
+
+        health, health_layout = card("Security and database snapshot")
+        self.health_summary = QLabel("Restricted to authorized database accounts")
+        self.health_summary.setWordWrap(True)
+        self.health_refresh = QPushButton("Refresh snapshot")
+        self.health_refresh.clicked.connect(self._refresh_health)
+        self.health_refresh.setEnabled(False)
+        self.loss_summary = QLabel()
+        health_layout.addWidget(self.health_summary)
+        health_layout.addWidget(self.loss_summary)
+        health_layout.addWidget(self.health_refresh, 0, Qt.AlignLeft)
+        lay.addWidget(health)
+        inventory_card, inventory_layout = card("Device inventory")
+        self.device_summary_label = QLabel("Device inventory is loading.")
+        self.device_summary_label.setObjectName("muted")
+        self.device_summary_label.setWordWrap(True)
+        inventory_layout.addWidget(self.device_summary_label)
+        self.device_activity_list = QListWidget()
+        self.device_activity_list.setMaximumHeight(110)
+        self.device_activity_list.addItem("No recorded device activity.")
+        inventory_layout.addWidget(self.device_activity_list)
+        lay.addWidget(inventory_card)
 
         mid = QHBoxLayout()
         mid.setSpacing(14)
@@ -323,7 +462,7 @@ class DashboardWindow(QMainWindow):
         mid.addWidget(c2, 1)
         lay.addLayout(mid)
 
-        c3, l3 = card("Latest alerts")
+        c3, l3 = card("Latest live alerts in this session")
         self.signal_feed = QListWidget()
         self.signal_feed.setMinimumHeight(190)
         self.signal_feed.addItem("Nothing to report yet. Start monitoring and alerts will show up here.")
@@ -346,6 +485,18 @@ class DashboardWindow(QMainWindow):
         self.network_interface_label.setObjectName("muted")
         self.network_packet_count_label = QLabel("Packets: 0")
         self.network_flow_count_label = QLabel("Flows: 0")
+        self.network_metadata_label = QLabel("Database metadata: idle")
+        self.network_metadata_label.setObjectName("muted")
+        self.adapter_trust_label = QLabel()
+        self.adapter_trust_label.setTextFormat(Qt.PlainText)
+        self.adapter_trust_label.setWordWrap(True)
+        self.trust_adapter_button = QPushButton("Trust adapter...")
+        self.trust_adapter_button.setObjectName("secondaryButton")
+        self.trust_adapter_button.clicked.connect(self._review_adapter)
+        self.trust_adapter_button.hide()
+        self._review_target = None
+        self._can_trust_adapter = bool(self.identity_session and self.device_service
+                                       and self._require_permission("devices.status.manage"))
         self.network_error_label = QLabel(" ")
         self.network_error_label.setObjectName("message")
         self.network_error_label.setWordWrap(True)
@@ -360,8 +511,18 @@ class DashboardWindow(QMainWindow):
         for b in (self.start_monitoring_button, self.stop_monitoring_button, self.refresh_interfaces_button):
             buttons.addWidget(b)
         for w in (self.network_status_label, self.network_interface_combo, self.network_interface_label,
-                  self.network_packet_count_label, self.network_flow_count_label, self.network_error_label):
+                  self.network_packet_count_label, self.network_flow_count_label, self.network_metadata_label,
+                  self.network_error_label):
             nl.addWidget(w)
+        trust_row = QHBoxLayout()
+        trust_row.addWidget(self.adapter_trust_label, 1)
+        trust_row.addWidget(self.trust_adapter_button)
+        nl.addLayout(trust_row)
+        self.network_metadata_list = QListWidget()
+        self.network_metadata_list.setMaximumHeight(150)
+        self.network_metadata_list.addItem("No persisted flow metadata.")
+        nl.addWidget(QLabel("Recent persisted network metadata and monitoring sessions"))
+        nl.addWidget(self.network_metadata_list)
         nl.addLayout(buttons)
         lay.addWidget(network_card)
         lay.addStretch(1)
@@ -391,36 +552,50 @@ class DashboardWindow(QMainWindow):
             rl.addWidget(w)
         lay.addWidget(rule_card)
 
-        # ML (Random Forest, synthetic-trained)
-        ml_card, ml = card("ML analysis (Random Forest)")
-        self.ml_status_label = QLabel("ML analysis: OFF")
-        self.ml_status_label.setObjectName("statusValue")
-        self.ml_counts_label = QLabel("Flows scored: 0 | flagged: 0")
-        caveat = QLabel(
-            "This model was trained on made-up (synthetic) traffic, not real attacks, so treat its results as a "
-            "hint rather than a verdict. It checks finished connections, so monitoring needs to be running."
-        )
-        caveat.setObjectName("muted")
-        caveat.setWordWrap(True)
-        self.ml_log = QListWidget()
-        self.ml_log.setMaximumHeight(130)
-        self.ml_log.addItem("No ML events yet.")
-        mlb = QHBoxLayout()
-        self.ml_start_button = QPushButton("Start ML analysis")
-        self.ml_stop_button = QPushButton("Stop ML analysis")
-        self.ml_stop_button.setObjectName("secondaryButton")
-        self.ml_stop_button.setEnabled(False)
-        self.ml_start_button.clicked.connect(self.start_ml_analysis)
-        self.ml_stop_button.clicked.connect(self.stop_ml_analysis)
-        mlb.addWidget(self.ml_start_button)
-        mlb.addWidget(self.ml_stop_button)
-        for w in (self.ml_status_label, self.ml_counts_label, caveat, self.ml_log):
-            ml.addWidget(w)
-        ml.addLayout(mlb)
-        lay.addWidget(ml_card)
+        live, box = card("Live ML - Local Outlier Factor")
+        self.live_status = QLabel()
+        self.live_status.setObjectName("statusValue")
+        self.live_summary = QLabel()
+        self.live_help = QLabel()
+        self.live_rows = QLabel()
+        self.live_rows.setObjectName("muted")
+        self.live_button = QPushButton("Start live ML")
+        self.live_button.clicked.connect(self._toggle_live_ml)
+        for label in (self.live_status, self.live_summary, self.live_help, self.live_rows):
+            label.setWordWrap(True)
+            box.addWidget(label)
+        box.addWidget(self.live_button)
+        lay.addWidget(live)
 
-        # Legacy UNSW-NB15 model (gated)
-        ids_card, il = card("UNSW-NB15 model (gated)")
+        review, layout = card("ML analysis (Random Forest) - offline")
+        self.ml_status_label = QLabel()
+        self.ml_status_label.setObjectName("statusValue")
+        self.ml_status_label.setWordWrap(True)
+        self.offline_choice = QComboBox()
+        self.offline_choice.setAccessibleName("Offline model")
+        self.offline_choice.addItems(["UNSW-NB15 / 42 features", "Synthetic profiles / 12 features"])
+        self.offline_result = QLabel()
+        self.offline_result.setWordWrap(True)
+        self.offline_run = QPushButton("Run offline ML analysis")
+        self.offline_run.setToolTip("Evaluate the selected model and predict the first test row.")
+        self.offline_run.clicked.connect(self._run_offline)
+        self.offline_choice.currentIndexChanged.connect(self._offline_status)
+        for widget in (self.offline_choice, self.ml_status_label, self.offline_result, self.offline_run):
+            layout.addWidget(widget)
+        self._offline_status()
+        lay.addWidget(review)
+
+        ids_card, il = card("UNSW-NB15 compatibility")
+        contract = self.ids_service.compatibility
+        if not contract.live_prediction_enabled:
+            blocked = len(contract.blocked_feature_names)
+            total = len(contract.required_features)
+            reason = QLabel(
+                f"UNSW-NB15 stays offline. {blocked} of {total} inputs lack a verified live mapping. "
+                "Offline results do not score network traffic or create live alerts."
+            )
+            reason.setWordWrap(True)
+            layout.addWidget(reason)
         self.ids_model_status_label = QLabel("Model: Checking saved artifact...")
         self.ids_model_status_label.setObjectName("statusValue")
         self.ids_inference_status_label = QLabel("Live IDS inference unavailable: feature compatibility incomplete.")
@@ -441,7 +616,7 @@ class DashboardWindow(QMainWindow):
         self.start_ids_button.setEnabled(False)
         self.stop_ids_button.setEnabled(False)
         self.start_ids_button.setToolTip("Disabled until all UNSW-NB15 model features have verified live semantics. "
-                                         "Use the Random Forest analysis above instead.")
+                                         "Use Run offline ML analysis for test data.")
         self.start_ids_button.clicked.connect(self.start_ids_analysis)
         self.stop_ids_button.clicked.connect(self.stop_ids_analysis)
         ib.addWidget(self.start_ids_button)
@@ -452,6 +627,8 @@ class DashboardWindow(QMainWindow):
             il.addWidget(w)
         il.addLayout(ib)
         lay.addWidget(ids_card)
+        ids_card.setVisible(contract.live_prediction_enabled)
+        self._refresh_live_ml()
         lay.addStretch(1)
         return page
 
@@ -531,6 +708,8 @@ class DashboardWindow(QMainWindow):
         cooldown = 300.0 if info.origin == "ml" else 60.0  # the experimental model repeats itself; keep it quiet
         if not force and now - self._alert_seen.get(key, -1e9) < cooldown:
             return
+        if len(self._alert_seen) >= 4096:
+            self._alert_seen.pop(next(iter(self._alert_seen)))
         self._alert_seen[key] = now
         self.alert_history.append(info)
         del self.alert_history[:-500]  # keep memory bounded during an attack
@@ -544,8 +723,47 @@ class DashboardWindow(QMainWindow):
             self._open_alert_dialog(info)  # ML alerts show the banner only (experimental, can be wrong)
         QApplication.beep()
         QApplication.alert(self, 0)
-        queued = self.email_notifier.notify(info, force=force)
-        logger.warning("ALERT %s (%s): %s | email queued: %s", info.kind, info.severity, info.detail, queued)
+        if not (self.writer and info.origin == "rule" and info.kind in {"PORT_SCAN","SYN_FLOOD","HIGH_RATE"}):
+            self.email_notifier.notify(info, force=force)
+        logger.warning("Alert raised (%s)", info.severity)
+
+    def _record_email_delivery(self, alert, status: str, attempts: int, diagnostic: str | None) -> None:
+        if self.security_operations is None:
+            return
+        self.security_operations.record_rule_email_delivery(alert, status, attempts, diagnostic)
+
+    def _refresh_persisted_alerts(self) -> None:
+        if self.security_operations is None or self.identity_session is None or not hasattr(self, "persisted_alerts_list"):
+            return
+        if self._summary_job:
+            return
+        ops, actor = self.security_operations, self.identity_session
+        self._summary_job = _ActionWorker(lambda: (ops.event_statistics(actor), ops.alert_statistics(actor),
+                                                   ops.list_alerts(actor, limit=20)))
+        self._summary_job.signals.finished.connect(self._summary_ready)
+        self._thread_pool.start(self._summary_job)
+
+    def _summary_ready(self, data, error):
+        self._summary_job = None
+        if error:
+            self.persisted_alerts_list.clear()
+            self.persisted_alerts_label.setText("History unavailable. Check access or storage.")
+            return
+        try:
+            events, alerts, rows = data
+            self.persisted_alerts_list.clear()
+            for item in rows:
+                self.persisted_alerts_list.addItem(
+                    f"{item['created_at_utc']}  {item['severity'].upper()}  {item['status']}  "
+                    f"{item['source_type']}:{item['rule_id'] or 'event'}  {item['title']}  "
+                    f"email:{item['notification_status'] or 'not recorded'}"
+                )
+            active = sum(alerts[k] for k in ("new", "acknowledged", "investigation"))
+            self.persisted_alerts_label.setText(
+                f"Events {events['total']} {events['severity']} | Active {active} | Critical {alerts['critical']} | "
+                f"Acknowledged {alerts['acknowledged']} | Resolved {alerts['resolved']}")
+        except Exception:
+            self.persisted_alerts_label.setText("Persisted alert history is unavailable for this account or database.")
 
     def _open_alert_dialog(self, info: AlertInfo) -> None:
         """At most ONE alert window exists. If it is already open, only count the new alert."""
@@ -611,6 +829,13 @@ class DashboardWindow(QMainWindow):
         lay = QVBoxLayout(page)
         lay.setContentsMargins(0, 0, 8, 0)
         lay.setSpacing(16)
+        if self.security_operations is not None and self.identity_session is not None:
+            self.persisted_alerts_label = QLabel("Open Alerts to load the latest statistics.")
+            self.persisted_alerts_label.setWordWrap(True)
+            lay.addWidget(self.persisted_alerts_label)
+            self.persisted_alerts_list = QListWidget()
+            lay.addWidget(self.persisted_alerts_list)
+            self._summary_job = None
         email_card, el = card("Email alerts (optional)")
         note = QLabel("Optional. When an attack is detected, SecureWork AI can email you what happened and how to fix it. "
                       "It sends through YOUR OWN email account (the one you enter below), so you always know which "
@@ -623,6 +848,9 @@ class DashboardWindow(QMainWindow):
         form.setHorizontalSpacing(10)
         form.setVerticalSpacing(8)
         cfg = self.email_config
+        self.minimum_severity = QComboBox()
+        self.minimum_severity.addItems(["low","medium","high","critical"])
+        self.minimum_severity.setCurrentText(cfg.minimum_severity)
         self.email_provider = QComboBox()
         for name in self.EMAIL_PROVIDERS:
             self.email_provider.addItem(name)
@@ -634,7 +862,7 @@ class DashboardWindow(QMainWindow):
         self.email_pass.setEchoMode(QLineEdit.Password)
         self.email_pass.setPlaceholderText("app password (kept in memory only)")
         for r, (label, widget) in enumerate([("Email provider", self.email_provider), ("Send alerts to", self.email_to),
-                                             ("Send from (login)", self.email_user), ("Password", self.email_pass)]):
+                                             ("Send from (login)", self.email_user), ("Password", self.email_pass), ("Minimum severity", self.minimum_severity)]):
             form.addWidget(QLabel(label), r, 0)
             form.addWidget(widget, r, 1)
         el.addLayout(form)
@@ -679,6 +907,8 @@ class DashboardWindow(QMainWindow):
         self.email_status_label.setWordWrap(True)
         el.addWidget(self.email_summary_label)
         el.addWidget(self.email_status_label)
+        if self.identity_service:
+            email_card.setVisible(bool(self.identity_session and self._require_permission("notifications.manage")))
         lay.addWidget(email_card)
 
         prev_card, pl = card("Alert screen")
@@ -734,12 +964,22 @@ class DashboardWindow(QMainWindow):
         else:
             self.email_summary_label.setText("Email alerts are off. Alerts still appear on screen.")
 
+    def _save_notification_config(self, cfg):
+        if self.security_operations:
+            from app.security.alert_email import CONFIG_PATH
+            self.security_operations.save_notification_settings(self.identity_session, cfg, self.email_config_path or CONFIG_PATH)
+        else:
+            save_email_config(cfg)
+
     def clear_email_settings(self) -> None:
-        self.email_config = EmailConfig()
+        if not self._require_permission("email_alerts.manage"):
+            return
         try:
-            save_email_config(self.email_config)
-        except OSError:
-            pass
+            self._save_notification_config(EmailConfig())
+        except Exception:
+            self.email_status_label.setText("Cannot turn email off. Check permissions and storage.")
+            return
+        self.email_config = EmailConfig()
         for w in (self.email_to, self.email_user, self.email_pass):
             w.clear()
         self.email_notifier.set_password("")
@@ -748,6 +988,8 @@ class DashboardWindow(QMainWindow):
         self._update_email_summary()
 
     def save_email_settings(self) -> bool:
+        if not self._require_permission("email_alerts.manage"):
+            return False
         to, host = self.email_to.text().strip(), self.email_host.text().strip()
         try:
             port = int(self.email_port.text().strip())
@@ -759,14 +1001,18 @@ class DashboardWindow(QMainWindow):
         if not host or not 0 < port < 65536:
             self.email_status_label.setText("Please enter the SMTP server and a valid port.")
             return False
-        self.email_config = EmailConfig(to, host, port, self.email_user.text().strip(), self.email_ssl.isChecked())
+        cfg = EmailConfig(to, host, port, self.email_user.text().strip(), self.email_ssl.isChecked(), self.minimum_severity.currentText())
         try:
-            save_email_config(self.email_config)
-        except OSError as exc:
-            self.email_status_label.setText(f"Could not save settings: {exc}")
+            self._save_notification_config(cfg)
+        except Exception:
+            self.email_status_label.setText("Cannot save. Check permissions and storage.")
             return False
+        if cfg != self.email_config:
+            self.email_notifier.set_password("")
+        self.email_config = cfg
         if self.email_pass.text():
             self.email_notifier.set_password(self.email_pass.text())
+            self.email_pass.clear()
         self.email_notifier.status = "Email alerts: set up"
         self.email_status_label.setText("Saved.")
         self._update_email_summary()
@@ -781,8 +1027,13 @@ class DashboardWindow(QMainWindow):
 
     # ------------------------------------------------------- app monitoring
     def _toggle_app_monitor(self, on: bool) -> None:
+        if not self._require_permission("workspace.manage"):
+            self.workspace_panel.monitor_toggle.blockSignals(True)
+            self.workspace_panel.monitor_toggle.setChecked(False)
+            self.workspace_panel.monitor_toggle.blockSignals(False)
+            return
         self.workspace_panel.monitor_note.setText(
-            "On. You will get an alert if an app that is not allowed is running." if on
+            "Alerts only. For Windows launch blocking, configure the staff PC through SecureWork Team." if on
             else "Off. When on, you get an alert if an app that is not allowed is running.")
         if on:
             self._app_monitor_timer.start(15000)
@@ -810,6 +1061,8 @@ class DashboardWindow(QMainWindow):
             self.raise_alert(alert)
 
     def _on_allowlist_changed(self) -> None:
+        if not self._require_permission("workspace.manage"):
+            return
         self._refresh_verification()
 
     # ---------------------------------------------------- full verification
@@ -819,7 +1072,7 @@ class DashboardWindow(QMainWindow):
             usb_adapter_approved=bool(usb is not None and usb.status == STATUS_APPROVED and usb.approved),
             capture_active=self.network_monitor.is_active(),
             rule_ids_active=self.rule_ids.active,
-            ml_active=self.ml_analyzer.active,
+            ml_active=self.live_ml.snapshot().phase == "Scoring",
             allowed_apps=len(self.workspace_panel.approved),
             app_monitor_on=self.workspace_panel.monitor_toggle.isChecked(),
         )
@@ -844,55 +1097,174 @@ class DashboardWindow(QMainWindow):
         self._refresh_system_status()
 
     # ------------------------------------------------------------- ML control
-    def start_ml_analysis(self) -> None:
-        if self.ml_analyzer.active:
-            return
-        self.ml_start_button.setEnabled(False)
-        self.ml_status_label.setText("ML analysis: preparing model (first run trains it, a few seconds)...")
-        worker = _ActionWorker(self.ml_analyzer.load_or_train)
-        self._action_workers.add(worker)
-        worker.signals.finished.connect(lambda result, error, w=worker: self._ml_ready(w, result, error))
-        self._thread_pool.start(worker)
+    def _set_offline_chip(self, text, style):
+        self._offline_chip = (text, style)
+        if not self.live_ml.snapshot().running:
+            set_chip(self.chip_ml, text, style)
 
-    def _ml_ready(self, worker, result, error) -> None:
-        self._action_workers.discard(worker)
-        if error is not None:
-            logger.error("ML model unavailable: %s", error)
-            self.ml_status_label.setText(f"ML analysis: unavailable ({error})")
-            self.ml_start_button.setEnabled(True)
-            return
-        self.ml_analyzer.start()
-        self.ml_stop_button.setEnabled(True)
-        self._refresh_ml()
+    def _live_authorized(self):
+        if not (self.identity_service and self.identity_session and self._monitoring_session_id
+                and self.network_monitor.is_active() and not self.network_monitor.override_active):
+            return False
+        try:
+            return all(self.identity_service.has_permission(self.identity_session, key)
+                       for key in ("ids.manage", "network.capture.manage"))
+        except Exception:
+            return False
 
-    def stop_ml_analysis(self) -> None:
-        self.ml_analyzer.stop()
-        self.ml_stop_button.setEnabled(False)
-        self.ml_start_button.setEnabled(True)
-        self._refresh_ml()
+    def _toggle_live_ml(self):
+        if self.live_ml.snapshot().running:
+            self.live_ml.stop()
+        elif not self._network_action_busy and self._live_authorized():
+            self.live_ml.start()
+        self._live_permission_check = 0.0
+        self._refresh_live_ml()
 
-    def _refresh_ml(self) -> None:
-        a = self.ml_analyzer
-        if a.active:
-            self.ml_status_label.setText("ML analysis: ACTIVE (Random Forest, synthetic-trained)")
-        elif a.loaded:
-            self.ml_status_label.setText("ML analysis: STOPPED (model loaded)")
-        elif "preparing" not in self.ml_status_label.text() and "unavailable" not in self.ml_status_label.text():
-            self.ml_status_label.setText("ML analysis: OFF")
-        if self.pages.currentIndex() != 2:
+    def _refresh_live_ml(self):
+        active = self.network_monitor.is_active()
+        now = time.monotonic()
+        if not active or not self._monitoring_session_id:
+            self._live_allowed = False
+        elif now >= self._live_permission_check:
+            self._live_allowed = self._live_authorized()
+            self._live_permission_check = now + 5
+        state = self.live_ml.snapshot()
+        if state.running and not self._live_allowed:
+            self.live_ml.stop()
+            state = self.live_ml.snapshot()
+        self.live_button.setEnabled(not self._network_action_busy and self._live_allowed)
+        self.live_button.setText("Stop live ML" if state.running else "Start live ML")
+        self.live_status.setText(f"{state.phase}    Baseline {state.learned}/{BASELINE} flows")
+        self.live_summary.setText(f"Scored {state.scored:,}     Unusual {state.unusual:,}     Skipped {state.skipped:,}")
+        rows = list(state.recent)
+        if state.last_review and state.last_review not in rows:
+            rows.append("Last unusual flow   " + state.last_review)
+        self.live_rows.setText("\n".join(rows))
+        self.live_rows.setVisible(bool(state.recent))
+        if not active:
+            note = "Start approved network monitoring to learn a new baseline automatically."
+        elif not self._live_allowed:
+            note = "Requires an approved capture session and IDS management access."
+        elif state.phase == "Learning":
+            note = ("Waiting for more varied traffic to fit a baseline." if state.learned == BASELINE else
+                    "Use normal network traffic. Flows finish after 30 seconds of inactivity when another packet arrives.")
+        elif state.phase == "Fitting":
+            note = "Training the local model on this session's flow metadata."
+        elif state.phase == "Scoring":
+            note = (f"Scores above {state.threshold:.3f} are unusual for this session. "
+                    "Review them alongside rule alerts. Scores are not attack probabilities.")
+        elif state.phase == "Error":
+            note = "Live model failed. Check the application log and restart live ML."
+        else:
+            note = "Start live ML to learn a fresh baseline for this session."
+        self.live_help.setText(note)
+        if state.running or active:
+            set_chip(self.chip_ml, f"Live ML: {state.phase.lower()}", "ok" if state.running else "")
+        else:
+            set_chip(self.chip_ml, *self._offline_chip)
+        self.kpi_ml.set(state.phase if active else "Disabled",
+                        f"{state.scored:,} scored / {state.unusual:,} unusual" if state.scored
+                        else f"{state.learned}/{BASELINE} baseline flows" if active else "Starts with approved monitoring")
+
+    def _offline_status(self):
+        from app.ml.review import PARTITIONS
+        if self._offline_job:
             return
-        dropped = f" | skipped under load: {a.dropped_flows}" if a.dropped_flows else ""
-        self.ml_counts_label.setText(f"Flows scored: {a.flows_scored} | flagged: {a.attack_flows}{dropped}")
-        rendered = [
-            f"{e.timestamp[11:19]} | {e.label} ({e.probability:.0%}) | {e.source_ip} → {e.destination_ip}:{e.destination_port}"
-            for e in a.events[-6:] if e.label != "normal"
-        ] or ["No ML events yet."]
-        existing = [self.ml_log.item(i).text() for i in range(self.ml_log.count())]
-        if rendered != existing:
-            self.ml_log.clear()
-            self.ml_log.addItems(rendered)
+        index = self.offline_choice.currentIndex()
+        path = self._offline_paths[index]
+        required = [path]
+        if index == 0:
+            required.extend(path.parent.parent / "dataset" / name for name in PARTITIONS)
+        missing = [file.name for file in required if not file.is_file()]
+        try:
+            allowed = bool(self.identity_session and self.identity_service and
+                           self.identity_service.has_permission(self.identity_session, "ids.manage"))
+        except Exception:
+            allowed = False
+        self.offline_run.setEnabled(allowed and not missing)
+        if not allowed:
+            self.ml_status_label.setText("IDS management permission required")
+            self.offline_result.clear()
+            self._set_offline_chip("Offline ML unavailable", "")
+        elif missing:
+            self.ml_status_label.setText("Offline files missing")
+            self.offline_result.setText("Required files in the app's models and dataset folders: " + ", ".join(missing))
+            self._set_offline_chip("Offline ML unavailable", "")
+        else:
+            self.ml_status_label.setText("Ready for offline analysis")
+            self.offline_result.setText(
+                "Check the saved model and evaluate the UNSW-NB15 test set. The first prediction appears here."
+                if index == 0 else
+                "Evaluate generated profiles. Accuracy on synthetic test rows does not measure real traffic detection."
+            )
+            self._set_offline_chip("Offline ML ready", "ok")
+
+    def _run_offline(self):
+        if self._offline_job or not self.offline_run.isEnabled():
+            return
+        from app.ml.review import authorized_evaluation
+        index = self.offline_choice.currentIndex()
+        path = self._offline_paths[index]
+        identity, actor = self.identity_service, self.identity_session
+        self.offline_run.setEnabled(False)
+        self.offline_choice.setEnabled(False)
+        self.ml_status_label.setText("Checking files and evaluating test rows...")
+        self.offline_result.clear()
+        self._set_offline_chip("Offline ML running", "ok")
+        self._offline_job = _ActionWorker(lambda: authorized_evaluation(
+            identity, actor, path, path.parent.parent/"dataset", bool(index)))
+        self._offline_job.signals.finished.connect(self._offline_ready)
+        self._thread_pool.start(self._offline_job)
+
+    @Slot(object, object)
+    def _offline_ready(self, row, error):
+        self._offline_job = None
+        self.offline_choice.setEnabled(True)
+        self._offline_status()
+        if error or not self.offline_run.isEnabled():
+            if self.offline_run.isEnabled():
+                self.ml_status_label.setText("Offline evaluation failed")
+                self.offline_result.setText("Check the model and dataset checksums, access and storage.")
+                self._set_offline_chip("Offline ML failed", "")
+            return
+        score = "unavailable" if row["confidence"] is None else f"{row['confidence']:.2%}"
+        self.ml_status_label.setText("Offline analysis complete")
+        self._set_offline_chip("Offline ML complete", "ok")
+        self.offline_result.setText(
+            f"Offline only   {row['test']:,} test rows   Accuracy {row['accuracy']:.2%}   "
+            f"F1 {row['f1']:.3f}   False positive rate {row['fpr']:.2%}\n"
+            f"Row 0   {row['classification']}   Predicted class probability {score}   "
+            f"Training overlap {row['overlap']:,}. Offline test results only.")
 
     # --------------------------------------------------------- overview feed
+    def _refresh_health(self):
+        if self._health_job or not self.health_refresh.isEnabled():
+            return
+        console = self.database_panel.console
+        actor = self.identity_session
+
+        def snapshot():
+            stats = console.ops.alert_statistics(actor)
+            active = sum(stats[k] for k in ("new", "acknowledged", "investigation"))
+            events = console.ops.event_statistics(actor)["total"]
+            health = {r["metric"]: r["value"] for r in console.read("Health")}
+            backup = health.get("latest_verified_backup_utc") or "none verified"
+            return (f"Events {events}    Active alerts {active}    Critical {stats['critical']}    "
+                    f"Database {health['integrity']}    FK violations {health['foreign_key_violations']}\n"
+                    f"Last verified backup (UTC)  {backup}")
+
+        self.health_refresh.setEnabled(False)
+        self.health_summary.setText("Checking database and managed backups...")
+        self._health_job = _ActionWorker(snapshot)
+        self._health_job.signals.finished.connect(self._health_ready)
+        self._thread_pool.start(self._health_job)
+
+    @Slot(object, object)
+    def _health_ready(self, value, error):
+        self._health_job = None
+        self.health_refresh.setEnabled(True)
+        self.health_summary.setText("Snapshot unavailable. Check access and storage." if error else value)
+
     def _refresh_overview(self) -> None:
         packets, flows = self.network_monitor.packet_count, self.network_monitor.flow_count
         now = time.monotonic()
@@ -907,9 +1279,13 @@ class DashboardWindow(QMainWindow):
             rule_alerts = self.rule_ids.alerts_since(max(self.rule_ids.alert_count - 8, 0))
             dropped = self.packet_pipeline.dropped
             self.kpi_packets.set(packets, f"{dropped:,} skipped under heavy load" if dropped else "since you started monitoring")
-            self.kpi_flows.set(flows, f"{self.ids_service.flows_checked} checked by UNSW gate")
+            self.kpi_flows.set(flows, f"{self.flow_aggregator.completed_flow_count:,} completed")
             self.kpi_rules.set(self.rule_ids.alert_count, "port scan · SYN flood · rate")
-            self.kpi_ml.set(self.ml_analyzer.attack_flows, f"of {self.ml_analyzer.flows_scored} scored")
+
+            flows_lost = self.network_metadata_store.dropped_flow_count if self.network_metadata_store else 0
+            self.loss_summary.setText(f"Skipped packets {dropped}    Dropped flows {flows_lost}    "
+                                      f"Rule storage drops {self.writer.dropped if self.writer else 0}    "
+                                      f"Rule evictions {self.rule_ids.evictions}    Time rejects {self.rule_ids.invalid_times}")
             self.protocol_chart.set_counts(self.protocol_counter.snapshot())
             signals = [(a.timestamp, a.severity.upper(), f"{a.rule}  {a.source_ip} → {a.target_ip}  {a.detail}") for a in rule_alerts]
             signals += [(0.0, "ML", f"{e.label} ({e.probability:.0%})  {e.source_ip} → {e.destination_ip}:{e.destination_port}")
@@ -930,12 +1306,16 @@ class DashboardWindow(QMainWindow):
                  "ok" if self.network_monitor.is_active() else "")
         set_chip(self.chip_rules, "Rule IDS: active" if self.rule_ids.active else "Rule IDS: idle",
                  "ok" if self.rule_ids.active else "")
-        set_chip(self.chip_ml, "ML: active" if self.ml_analyzer.active else "ML: off",
-                 "ok" if self.ml_analyzer.active else "")
 
     def _on_flow_completed(self, flow) -> None:
-        self.ml_analyzer.inspect_completed_flow(flow)
-        return self.ids_service.inspect_completed_flow(flow)
+        # Synthetic experiments are offline only.
+        self.live_ml.submit(flow)
+        self.ids_service.inspect_completed_flow(flow)
+        if self.network_metadata_store is not None and self._monitoring_session_id is not None:
+            if not self.network_metadata_store.enqueue_flow(flow):
+                logger.error("Network metadata flow could not be queued; dropped=%d error=%s",
+                             self.network_metadata_store.dropped_flow_count,
+                             self.network_metadata_store.last_error or "queue_full")
 
     def _load_ids_model(self) -> None:
         self._ids_model_worker = _ActionWorker(self.ids_service.load_model)
@@ -972,6 +1352,9 @@ class DashboardWindow(QMainWindow):
     def refresh_usb_status(self) -> None:
         """Refresh once on demand without blocking the dashboard event loop."""
         self._latest_usb_status = None
+        self._review_target = None
+        self.trust_adapter_button.hide()
+        self.adapter_trust_label.clear()
         self.usb_refresh_button.setEnabled(False)
         self.usb_status_label.setText("Status: CHECKING")
         self.usb_details_label.setText("Windows adapter information is being checked.")
@@ -1002,6 +1385,184 @@ class DashboardWindow(QMainWindow):
         else:
             self.usb_status_label.setStyleSheet("color: #b42318;")
         self._refresh_system_status()
+        if (not result.detected and result.status == "not_detected" and self._observed_usb_device_id is not None
+                and self.device_service is not None and self.identity_session is not None):
+            prior_id = self._observed_usb_device_id
+            if self.identity_service.has_permission(self.identity_session, "devices.register"):
+                worker = _ActionWorker(lambda: self.device_service.set_connection(
+                    self.identity_session, prior_id, False))
+                worker.signals.finished.connect(self._device_disconnected)
+                self._thread_pool.start(worker)
+        if result.detected and result.device_id and self.device_service is not None and self.identity_session is not None:
+            try:
+                can_register = self.identity_service.has_permission(self.identity_session, "devices.register")
+            except Exception:
+                can_register = False
+            if can_register:
+                identifiers = {"windows_pnp": result.device_id}
+                if result.interface_guid:
+                    identifiers["interface_guid"] = result.interface_guid
+                if result.mac_address:
+                    identifiers["mac_address"] = result.mac_address
+                def register():
+                    key = self.device_service.register_device(
+                        self.identity_session, identifiers, classification="network_adapter",
+                        display_name=result.adapter_name, connected=True)
+                    row = self.device_service.lookup_device(self.identity_session, identifiers) if result.approved else None
+                    return result, key, row
+
+                worker = _ActionWorker(register)
+                worker.signals.finished.connect(self._device_observed)
+                self._thread_pool.start(worker)
+
+    @Slot(object, object)
+    def _device_observed(self, result, error) -> None:
+        if error is not None:
+            logger.warning("Observed device could not be recorded in inventory: %s", type(error).__name__)
+            self.adapter_trust_label.setText("Inventory unavailable. Refresh the USB adapter in System.")
+            return
+        observed, key, row = result
+        if observed is not self._latest_usb_status:
+            return
+        self._observed_usb_device_id = key
+        self._refresh_device_summary()
+        if not row or row["device_id"] != key:
+            return
+        trust, restriction = row["trust_status"], row["restriction_status"]
+        self.adapter_trust_label.setText(f"Device {key}   |   {observed.adapter_name}   |   {trust}, {restriction}")
+        if (trust, restriction) != ("trusted", "unrestricted") and restriction != "blocked" and self._can_trust_adapter:
+            self._review_target = (key, observed)
+            self.trust_adapter_button.show()
+
+    def _review_adapter(self) -> None:
+        if (self._network_action_busy or self.network_monitor.is_active() or not self._review_target
+                or not self._require_permission("devices.status.manage")):
+            return
+        key, observed = self._review_target
+        selected = self.network_interface_combo.currentData()
+        if not isinstance(selected, NetworkInterface) or not selected.approved or not observed.device_id:
+            self.network_error_label.setText("Select the approved USB adapter and refresh the interface.")
+            return
+        prompt = QMessageBox(self)
+        prompt.setWindowTitle("Trust USB Wi-Fi adapter")
+        prompt.setIcon(QMessageBox.Question)
+        prompt.setTextFormat(Qt.PlainText)
+        prompt.setText(f"Trust {selected.display_name} for monitoring?\nDevice {key} - {observed.adapter_name}")
+        prompt.setInformativeText("This saves trusted and unrestricted for this device in SecureWork AI. "
+                                  "Device policies still apply. Monitoring stays stopped.")
+        prompt.setStandardButtons(QMessageBox.Yes | QMessageBox.No)
+        prompt.setDefaultButton(QMessageBox.No)
+        if prompt.exec() != QMessageBox.Yes or self._review_target != (key, observed):
+            return
+
+        def save():
+            self.network_monitor.verify_trust_target(selected, observed.device_id)
+            self.device_service.trust_connected_adapter(self.identity_session, key, observed.device_id)
+            return key, observed
+
+        self._run_network_action(save, self._adapter_trusted)
+
+    def _adapter_trusted(self, target) -> None:
+        if self._review_target != target:
+            return
+        key, observed = target
+        self._review_target = None
+        self.trust_adapter_button.hide()
+        self.network_error_label.clear()
+        self.adapter_trust_label.setText(f"Device {key}   |   {observed.adapter_name}   |   trusted, unrestricted")
+        self._refresh_device_summary()
+
+    @Slot(object, object)
+    def _device_disconnected(self, _result, error) -> None:
+        if error is not None:
+            logger.warning("Device disconnection could not be recorded: %s", type(error).__name__)
+        else:
+            self._refresh_device_summary()
+
+    def _refresh_device_summary(self) -> None:
+        if self.device_service is None:
+            self.device_summary_label.setText("Device inventory is available after database-backed authentication.")
+            return
+        if self.identity_session is None:
+            self.device_summary_label.setText("Legacy account mode: protected device inventory is unavailable.")
+            return
+        if self._device_summary_worker is not None:
+            return
+        try:
+            allowed = self.identity_service.has_permission(self.identity_session, "devices.view")
+        except Exception:
+            allowed = False
+        if not allowed:
+            self.device_summary_label.setText("Your account cannot view device inventory.")
+            return
+        self._device_summary_worker = _ActionWorker(lambda: {
+            "counts": self.device_service.summary(self.identity_session),
+            "activity": self.device_service.recent_activity(self.identity_session),
+        })
+        self._device_summary_worker.signals.finished.connect(self._device_summary_loaded)
+        self._thread_pool.start(self._device_summary_worker)
+
+    @Slot(object, object)
+    def _device_summary_loaded(self, result, error) -> None:
+        self._device_summary_worker = None
+        if error is not None:
+            self.device_summary_label.setText("Device inventory is unavailable; check local database status.")
+            logger.warning("Device inventory summary unavailable: %s", type(error).__name__)
+            return
+        counts = result["counts"]
+        self.device_summary_label.setText(
+            f"Devices: {counts['total']} | connected: {counts['connected']} | trusted: {counts['trusted']} | "
+            f"restricted: {counts['restricted']}. Policy labels describe application decisions; Windows-level "
+            "device blocking is not implemented."
+        )
+        self.device_activity_list.clear()
+        for entry in result["activity"]:
+            name = entry["display_name"] or entry["classification"] or "Device"
+            self.device_activity_list.addItem(f"{entry['occurred_at_utc']} | {entry['activity_type']} | {name}")
+        if not result["activity"]:
+            self.device_activity_list.addItem("No recorded device activity.")
+
+    def _refresh_network_metadata(self) -> None:
+        if self.network_metadata_store is None or self.identity_session is None:
+            return
+        if self._metadata_refresh_worker is not None:
+            return
+        try:
+            if not self.identity_service.has_permission(self.identity_session, "network_metadata.view"):
+                self.network_metadata_list.clear()
+                self.network_metadata_list.addItem("Your account cannot view network metadata.")
+                return
+        except Exception:
+            return
+        self._metadata_refresh_worker = _ActionWorker(lambda: (
+            self.network_metadata_store.recent_flows(self.identity_session, limit=8),
+            self.network_metadata_store.recent_sessions(self.identity_session, limit=5),
+        ))
+        self._metadata_refresh_worker.signals.finished.connect(self._network_metadata_loaded)
+        self._thread_pool.start(self._metadata_refresh_worker)
+
+    @Slot(object, object)
+    def _network_metadata_loaded(self, result, error) -> None:
+        self._metadata_refresh_worker = None
+        self.network_metadata_list.clear()
+        if error is not None:
+            self.network_metadata_list.addItem("Network metadata storage is unavailable.")
+            logger.warning("Network metadata view unavailable: %s", type(error).__name__)
+            return
+        flows, sessions = result
+        for row in flows:
+            self.network_metadata_list.addItem(
+                f"Flow {row['protocol']} {row['source_ip']}:{row['source_port'] or '-'} -> "
+                f"{row['destination_ip']}:{row['destination_port'] or '-'} | "
+                f"{row['packet_count']} packets, {row['byte_count']} bytes"
+            )
+        for row in sessions:
+            self.network_metadata_list.addItem(
+                f"Session {row['status']} | {row['interface_label'] or 'interface'} | "
+                f"{row['started_at_utc']} | dropped {row['dropped_flow_count']} flows"
+            )
+        if not flows and not sessions:
+            self.network_metadata_list.addItem("No persisted network metadata yet.")
 
     def _refresh_system_status(self) -> None:
         """Render the limited checks currently available without overstating assurance."""
@@ -1093,6 +1654,9 @@ class DashboardWindow(QMainWindow):
         self.refresh_interfaces_button.setEnabled(True)
 
     def start_network_monitoring(self) -> None:
+        if not self._require_permission("network.capture.manage"):
+            self.network_error_label.setText("Your account is not authorized to start network monitoring.")
+            return
         selected = self.network_interface_combo.currentData()
         override = getattr(getattr(self, "network_monitor", None), "override_active", False) is True
         if not isinstance(selected, NetworkInterface) or (not selected.approved and not override):
@@ -1109,12 +1673,37 @@ class DashboardWindow(QMainWindow):
         )
 
     def _start_capture(self, selected: NetworkInterface | str) -> NetworkInterface:
+        self.live_ml.stop()
         self.flow_aggregator.reset()
         self.ids_service.reset_session()
-        return self.network_monitor.start_capture(selected)
+        self._monitor_packet_start = self.network_monitor.packet_count
+        if self.network_metadata_store is not None and self.identity_session is not None:
+            interface = selected if isinstance(selected, NetworkInterface) else None
+            observed = self._usb_checker.check()
+            if (not interface or not interface.approved or not observed.approved or not observed.device_id
+                    or self.network_monitor.override_active):
+                raise PermissionError("An approved adapter without a test override is required.")
+            self._observed_usb_device_id = self.device_service.authorize_capture(
+                self.identity_session, observed.device_id)
+            label = interface.display_name if interface else str(selected)
+            self._monitoring_session_id = self.network_metadata_store.start_session(
+                self.identity_session, label, interface.interface_id if interface else None,
+                self._observed_usb_device_id)
+        try:
+            return self.network_monitor.start_capture(selected)
+        except Exception as exc:
+            if self.network_metadata_store is not None and self._monitoring_session_id:
+                self.network_metadata_store.stop_session(self.identity_session, reason="capture_start_failed",
+                                                         failed=True, error_code=type(exc).__name__)
+                self._monitoring_session_id = None
+            raise
 
     def _capture_started(self, _interface: NetworkInterface) -> None:
+        self._live_permission_check = 0.0
+        if self._live_authorized():
+            self.live_ml.start()
         self.network_error_label.setText(" ")
+        self._refresh_network_metadata()
 
     def stop_network_monitoring(self) -> None:
         if self._network_action_busy:
@@ -1124,11 +1713,33 @@ class DashboardWindow(QMainWindow):
         self._run_network_action(self._stop_capture_and_finalize)
 
     def _stop_capture_and_finalize(self) -> tuple:
+        self.live_ml.stop()
         self.ids_service.stop_analysis()
-        self.network_monitor.stop_capture()
-        return self.flow_aggregator.finalize_all("monitor_stopped")
+        stop_error = None
+        try:
+            self.network_monitor.stop_capture()
+        except Exception as exc:
+            stop_error = exc
+        flows = self.flow_aggregator.finalize_all("monitor_stop_failed" if stop_error else "monitor_stopped")
+        if self.network_metadata_store is not None and self._monitoring_session_id:
+            try:
+                self.network_metadata_store.stop_session(
+                    self.identity_session, reason="monitor_stop_failed" if stop_error else "monitor_stopped",
+                    failed=stop_error is not None,
+                    error_code=type(stop_error).__name__ if stop_error else None,
+                    packet_count=max(0, self.network_monitor.packet_count - self._monitor_packet_start),
+                    flow_count=self.flow_aggregator.completed_flow_count,
+                )
+            finally:
+                self._monitoring_session_id = None
+        if stop_error is not None:
+            raise stop_error
+        return flows
 
     def start_ids_analysis(self) -> None:
+        if not self._require_permission("ids.manage"):
+            self.network_error_label.setText("Your account is not authorized to start intrusion detection analysis.")
+            return
         if not self.network_monitor.is_active():
             self.network_error_label.setText("Start network monitoring before IDS analysis.")
             return
@@ -1146,6 +1757,7 @@ class DashboardWindow(QMainWindow):
         if self._network_action_busy:
             return
         self._network_action_busy = True
+        self.trust_adapter_button.setEnabled(False)
         worker = _ActionWorker(action)
         self._action_workers.add(worker)
         self._active_action_worker = worker
@@ -1167,6 +1779,7 @@ class DashboardWindow(QMainWindow):
         self._active_action_success = None
 
         self._refresh_network_snapshot()
+        self._refresh_network_metadata()
         if self._logout_pending:
             self._continue_logout()
         elif self._close_pending:
@@ -1177,6 +1790,20 @@ class DashboardWindow(QMainWindow):
         self.network_status_label.setText(f"Status: {status}")
         self.network_packet_count_label.setText(f"Packets: {self.network_monitor.packet_count}")
         self.network_flow_count_label.setText(f"Flows: {self.network_monitor.flow_count}")
+        if self.network_metadata_store is not None:
+            session_id = self._monitoring_session_id[:8] if self._monitoring_session_id else "none"
+            storage = "degraded" if self.network_metadata_store.last_error else "ready"
+            self.network_metadata_label.setText(
+                f"Metadata session: {session_id} | dropped flows: "
+                f"{self.network_metadata_store.dropped_flow_count} | storage: {storage}"
+            )
+        if self.network_metadata_store is not None:
+            session_id = self._monitoring_session_id[:8] if self._monitoring_session_id else "none"
+            storage = "degraded" if self.network_metadata_store.last_error else "ready"
+            self.network_metadata_label.setText(
+                f"Metadata session: {session_id} | dropped flows: "
+                f"{self.network_metadata_store.dropped_flow_count} | storage: {storage}"
+            )
         selected = self.network_monitor.selected_interface
         if selected is not None:
             self.network_interface_label.setText(f"Interface: {selected.display_name}")
@@ -1197,14 +1824,17 @@ class DashboardWindow(QMainWindow):
                    "Wi-Fi adapter in config/device_policy.json."
             )
         if not self._network_action_busy:
+            self.trust_adapter_button.setEnabled(not active and can_start and not override)
             self.start_monitoring_button.setEnabled(not active and can_start)
             self.stop_monitoring_button.setEnabled(active)
             self.refresh_interfaces_button.setEnabled(not active)
         self._refresh_system_status()
         if self.pages.currentIndex() == 2:  # Detection page only: skip list rebuilds when not visible
             self._refresh_ids_snapshot()
+        self._refresh_live_ml()
         self._refresh_rule_ids(active)
-        self._refresh_ml()
+        if self.writer and self.writer.dropped:
+            self.network_error_label.setText(f"Rule alerts missing from storage: {self.writer.dropped}")
         self._raise_new_alerts()
         self._refresh_overview()
         self._refresh_verification()
@@ -1215,6 +1845,8 @@ class DashboardWindow(QMainWindow):
             self.email_status_label.setText(self.email_notifier.status)
 
     def _toggle_rule_ids_pause(self, paused: bool) -> None:
+        if not self._require_permission("network.capture.manage"):
+            return
         self._rule_ids_paused = paused
         self.rule_ids_pause_button.setText("Resume rule-based IDS" if paused else "Pause rule-based IDS")
 
@@ -1379,9 +2011,20 @@ class DashboardWindow(QMainWindow):
             if not self._network_action_busy:
                 self._continue_close()
             return
+        for timer in self.findChildren(QTimer):
+            timer.stop()
         self.ids_service.stop_analysis()
+        self.live_ml.stop()
         self.flow_aggregator.finalize_all("dashboard_closed")
         self.network_monitor.remove_packet_callback(self._packet_callback)
         self.packet_pipeline.stop()
+        if self.writer:
+            self.writer.close()
+        self.email_notifier.close()
+        try:
+            self.workspace_panel.shutdown()
+        except Exception:
+            logger.warning("Workspace audit close failed")
+        self.database_panel.shutdown()
         self.websites_panel.controller.shutdown()  # put the user's internet settings back
         event.accept()

@@ -76,6 +76,14 @@ class SecurityEventStoreTests(unittest.TestCase):
         with self.assertRaises(TypeError):
             self.store.save_event({"flow_id": "not-an-event"})
 
+    def test_database_can_be_renamed_after_store_operations(self) -> None:
+        self.store.save_event(make_event("flow-cleanup", "2026-10-15T10:00:00+00:00"))
+        self.assertEqual(len(self.store.get_recent_events()), 1)
+
+        renamed = self.database.with_name("events-renamed.db")
+        self.database.rename(renamed)
+        renamed.unlink()
+
 
 if __name__ == "__main__":
     unittest.main()

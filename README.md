@@ -1,3 +1,44 @@
+# SecureWork AI | Desktop application 1.0.66
+
+SecureWork AI is a Windows BYOD workspace and intrusion monitoring prototype. This release combines local identity, device policy records, metadata monitoring, rule alerts, investigations and database administration in one PySide6 desktop. SQLite schema 5 has 26 application tables. The Database page has 14 functional areas across 21 role-filtered views.
+
+For the self-contained Windows version read [Windows installation](docs/WINDOWS_INSTALL.md). For source installation use the steps below. [Current tests](docs/FINAL_APPLICATION_TEST_REPORT.md), [model evaluation](docs/ML_EVALUATION_REPORT.md) and [workspace controls](docs/WORKSPACE_SECURITY_ARCHITECTURE.md) supersede the D60 baseline reports.
+
+## Current behavior
+
+- Detection evaluates two optional, digest-checked offline models. The dashboard shows model availability, verified backup status, active alerts and drop counters. Live rules operate independently. The 42-input live classifier cannot run with the current extractor.
+- An administrator approves executable versions. Standard workspace access permits launching a currently approved version. Desktop monitoring additionally requires a currently connected trusted unrestricted approved USB adapter and an allowing policy.
+- [Owner asset placement](docs/ML_DATASET_DOCUMENTATION.md) explains local installation. No asset redistribution rights are assumed.
+
+## Start here
+
+Use a **new private directory** for a clean installation. Extract the archive, open PowerShell there and run the following commands. Setup prompts for the first administrator. It has no default password.
+
+```powershell
+py -3.14 -m venv .venv
+.\.venv\Scripts\python.exe -m pip install --require-hashes -r requirements-win-cp314-x64.lock
+.\.venv\Scripts\python.exe -m pip check
+.\.venv\Scripts\python.exe -m app.database.setup
+.\.venv\Scripts\python.exe -m app.main
+```
+
+For an existing installation stop and read [the migration procedure](docs/PRODUCTION_MIGRATION_GUIDE.md) before starting. No migration or inheritance of real credentials occurs during unpacking.
+
+| Task | Reference |
+|---|---|
+| Prepare Windows and troubleshoot startup | [Installation](INSTALLATION_GUIDE.md) |
+| Use the dashboard or manage incidents | [User manual](USER_MANUAL.md) |
+| Manage access, backups and retention | [Administrator manual](ADMINISTRATOR_MANUAL.md) |
+| Inspect tables and relationships | [Database reference](DATABASE_DOCUMENTATION.md) |
+| Understand trust boundaries and roles | [Security](SECURITY_DOCUMENTATION.md) |
+| Repeat verification | [Testing](TESTING_GUIDE.md) |
+| Review architecture and delivery | [Project report](docs/FINAL_PROJECT_REPORT.md) and [delivery report](docs/FINAL_DELIVERY_REPORT.md) |
+
+Live ML remains gated. No trained models or datasets are distributed. Hardware enforcement and selected-storage export are unavailable. Read [known limitations](KNOWN_LIMITATIONS.md), [release notes](RELEASE_NOTES.md) and the [change log](CHANGELOG.md) before evaluation.
+
+<details>
+<summary>Earlier development notes, superseded for desktop installation and release scope</summary>
+
 # SecureWork AI
 
 SecureWork AI is a final-year B.Tech CSE (AI&ML) project exploring an AI-powered secure BYOD workspace for Windows laptops. This repository implements the Phase 1 foundation, USB verification, network-monitoring foundation, offline Random Forest IDS baseline, and live-feature compatibility audit.
@@ -267,3 +308,5 @@ Honest limits: it is an application-level control, not a firewall. It covers bro
 "The approved USB adapter was found, but its Scapy interface could not be matched" means Windows knows the adapter but Npcap/Scapy listed no interface that matches it. Fixes in this version: Scapy's interface list is reloaded on every **Refresh Interface** (it used to be cached once), and matching now also uses the adapter's GUID and MAC address, not only its name. The message now prints what it was looking for and what Npcap/Scapy can see. If it still fails: re-plug the adapter and press Refresh Interface; reinstall Npcap (`npcap-1.89.exe`) with *WinPcap API-compatible mode* ticked; run the app from an administrator terminal if capture is denied.
 
 For **testing only**, `config/device_policy.json` may contain `"allow_unapproved_interface_monitoring": true`. Monitoring can then run on any interface you pick; the dashboard says the policy override is on, and it is logged. Leave it `false` (the default) for real use.
+
+</details>

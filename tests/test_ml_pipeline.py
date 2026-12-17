@@ -4,7 +4,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-import joblib
+from app.ml.trusted import save_owned
 import pandas as pd
 from sklearn.ensemble import RandomForestClassifier
 
@@ -121,7 +121,7 @@ class MLEvaluationPredictionTests(unittest.TestCase):
             model = make_pipeline(X)
             model.fit(X, y)
             artifact = root / "securework_ids.joblib"
-            joblib.dump(model, artifact)
+            save_owned(model, artifact)
 
             loaded = load_model(artifact)
             records = X.iloc[:2].to_dict(orient="records")

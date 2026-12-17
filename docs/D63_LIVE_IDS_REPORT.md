@@ -1,0 +1,7 @@
+# Live inference decision
+
+The reviewed pipeline expects 42 ordered inputs. Protocol and endpoint equality are the only two mappings classed as equivalent, and equality needs observed ports. The 24 partial mappings and 16 other blocked mappings cannot satisfy the gate. See IDS_FEATURE_COMPATIBILITY_MATRIX.md for all 28 integer, 11 floating and 3 categorical input columns. Missing values are never synthesized. A shortened or reordered contract is rejected before assessment. Complete input validation rejects extra, absent, invalid and nonfinite fields and constructs model order.
+
+The existing aggregator already measures observed duration, directional packets and captured bytes, rates, loads, timing, selected headers and handshake information when present. Application service semantics, connection history, transaction attributes, loss accounting, flow orientation, timing units and exporter boundaries lack sufficient parity evidence. No additional UNSW input was certified. Payload inspection is excluded.
+
+A separately versioned model would require labeled benign and malicious flows captured under the same authorized metadata contract, stable normalization and grouping, time or host separation, a held-out error budget and its own gate. Neither the static exporter tables nor generated synthetic profiles supply that paired field evidence. No candidate was trained. Both saved models are preserved and live ML remains disabled.

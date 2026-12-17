@@ -1,0 +1,9 @@
+# Application workspace and device boundary
+
+The dashboard supplies WorkspaceSession with the authenticated actor and local configuration. A single panel job hashes the chosen file, verifies current permissions in a transaction and reads the current JSON list. An administrator can confirm a change. The program writes a temporary file and publishes it by replacement. It also records the SHA-256 path key, content digest, opaque workspace correlation ID and actor in audit_records. A JSON change alone cannot create the matching approval. The two stores cannot share rollback. Reconcile failed writes before retrying.
+
+Only local absolute .exe paths without traversal, alternate streams, quoted arguments or reparse components are accepted. A regular file and MZ prefix are preliminary checks. The launcher checks the saved version and uses a one-element argument list, shell=False, the application directory as working directory and an environment without SecureWork overrides or SMTP secrets. The Windows loader still determines execution. A header check cannot prove safety. Use administrator-controlled application directories. Local file replacement between validation and operating-system open, DLL search and mutable dependencies remain risks.
+
+Each session tracks at most 32 outstanding direct processes. Exit status is polled at subsequent starts and close. The panel waits for its job at shutdown. Remaining applications are counted and detached to preserve unsaved work. No third-party windows are forcibly terminated. Launcher authorization cannot stop programs opened through Windows, child processes or actions in an already-running application.
+
+Permissions are cumulative. The standard workspace grant permits launching reviewed applications. Both workspace.manage and users.manage are needed to change the list. A launch, rejection or lifecycle event goes into structured audit. These events are separate from network intrusion alerts.

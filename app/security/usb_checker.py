@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import logging
 import os
 import re
@@ -10,6 +11,7 @@ from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+from app.security.test_isolation import assert_safe_in_tests
 
 logger = logging.getLogger(__name__)
 
@@ -67,9 +69,10 @@ class USBAdapterChecker:
         adapter_provider: Callable[[], Iterable[Mapping[str, Any]]] | None = None,
     ) -> None:
         project_root = Path(__file__).resolve().parents[2]
-        self.policy_path = Path(policy_path) if policy_path else (
-            project_root / "config" / "device_policy.json"
+        candidate = Path(policy_path) if policy_path else (
+            Path(os.environ.get("SECUREWORK_TEST_CONFIG_DIR", project_root / "config")) / "device_policy.json"
         )
+        self.policy_path = assert_safe_in_tests(candidate, purpose="device policy")
         self._adapter_provider = adapter_provider or self._enumerate_windows_adapters
 
     def check(self) -> USBAdapterStatus:
@@ -99,11 +102,7 @@ class USBAdapterChecker:
             elif category == "uncertain_wifi":
                 uncertain_wifi.append(adapter)
 
-        for adapter in usb_wifi:
-            logger.info(
-                "Detected USB Wi-Fi adapter: name=%r interface=%r device_id=%r",
-                adapter["adapter_name"], adapter["interface_name"], adapter["device_id"],
-            )
+        logger.info("Detected %d USB Wi-Fi adapters", len(usb_wifi))
 
         if not usb_wifi:
             if uncertain_wifi:
@@ -188,6 +187,18 @@ class USBAdapterChecker:
         if isinstance(data, list) and all(isinstance(item, dict) for item in data):
             return data
         raise ValueError("PowerShell returned adapter data in an unexpected format.")
+
+    def has_device_pin(self, adapter: USBAdapterStatus) -> bool:
+        """Require an explicit device ID for trust changes, even if a name rule matches."""
+        if not adapter.approved or not adapter.device_id:
+            return False
+        entries = [item for item in self._load_approvals() if item["device_id"]]
+        return self._matches_policy({
+            "device_id": adapter.device_id,
+            "adapter_name": adapter.adapter_name,
+            "interface_name": adapter.interface_name,
+            "interface_description": adapter.interface_description,
+        }, entries)
 
     def _load_approvals(self) -> list[dict[str, str]]:
         if not self.policy_path.exists():

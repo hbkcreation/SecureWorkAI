@@ -7,7 +7,7 @@ import re
 import threading
 import time
 from collections.abc import Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TypeAlias
 
@@ -24,13 +24,15 @@ ERROR = "ERROR"
 FlowKey: TypeAlias = tuple[str, str, int | None, int | None, str]
 
 
-_GUID = re.compile(r"\{[0-9A-Fa-f-]{36}\}")
+_GUID = re.compile(r"[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}", re.I)
 
 
 def _guid(value) -> str:
-    """Lower-case {GUID} found anywhere in the text (handles \\Device\\NPF_{GUID}), else ''."""
-    match = _GUID.search(str(value or ""))
-    return match.group(0).casefold() if match else ""
+    """Normalize a Windows GUID or an NPF capture path to a braced GUID."""
+    text = str(value or "").strip().casefold().removeprefix("\\device\\npf_")
+    if text.startswith("{") and text.endswith("}"):
+        text = text[1:-1]
+    return "{" + text + "}" if _GUID.fullmatch(text) else ""
 
 
 def _mac(value) -> str:
@@ -314,7 +316,8 @@ class NetworkMonitor:
             approval_reason = approval.reason if approval else "USB adapter status is unavailable."
 
         approved_names: set[str] = set()
-        if approval and approval.status == STATUS_APPROVED:
+        approved_guid = ""
+        if approval and approval.status == STATUS_APPROVED and approval.approved:
             approved_names = {
                 str(value).strip().casefold()
                 for value in (
@@ -324,41 +327,35 @@ class NetworkMonitor:
                 )
                 if value
             }
-            guid = _guid(getattr(approval, "interface_guid", None))
-            mac = _mac(getattr(approval, "mac_address", None))
-            if guid:
-                approved_names.add(guid)
-            if mac:
-                approved_names.add(mac)
+            approved_guid = approval.interface_guid or ""
+            if not approved_guid:
+                mac = _mac(approval.mac_address)
+                if mac:
+                    approved_names.add(mac)
 
-        marked = [
-            NetworkInterface(
-                name=item.name,
-                capture_name=item.capture_name,
-                description=item.description,
-                ip_address=item.ip_address,
-                mac_address=item.mac_address,
-                status=item.status,
-                interface_id=item.interface_id,
-                approved=self._matches_approved_interface(item, approved_names),
-            )
-            for item in interfaces
+        # Windows Wi-Fi Direct interfaces may share the physical NIC's MAC.
+        # A published GUID is authoritative. Ambiguous fallback matches fail closed.
+        matches = [
+            item for item in interfaces
+            if self._matches_approved_interface(item, approved_names, approved_guid)
         ]
-        approved_count = sum(interface.approved for interface in marked)
+        selected = matches[0] if len(matches) == 1 else None
+        marked = [replace(item, approved=item is selected) for item in interfaces]
+        approved_count = int(selected is not None)
         with self._lock:
             self._interfaces = marked
             if approved_count:
                 self._selection_error = None
             elif not marked:
                 self._selection_error = "No network interfaces were found."
-            elif approval and approval.status == STATUS_APPROVED:
-                seen = ", ".join(item.name for item in marked[:8])
-                looking = ", ".join(sorted(v for v in approved_names if v)[:4])
+            elif len(matches) > 1:
                 self._selection_error = (
-                    "The approved USB adapter was found, but its Scapy interface could not be matched. "
-                    f"Looking for: {looking or 'n/a'}. Npcap/Scapy sees: {seen}. "
-                    "Try: re-plug the adapter and press Refresh Interface; reinstall Npcap (tick 'WinPcap API-compatible "
-                    "mode'); or set allow_unapproved_interface_monitoring in config/device_policy.json for testing."
+                    "Multiple interfaces match the USB adapter. Reconnect it and press Refresh Interface."
+                )
+            elif approval and approval.status == STATUS_APPROVED:
+                self._selection_error = (
+                    "The approved USB adapter could not be matched to a capture interface. "
+                    "Reconnect it and press Refresh Interface."
                 )
             else:
                 self._selection_error = approval_reason or "No approved USB Wi-Fi interface is available."
@@ -368,6 +365,21 @@ class NetworkMonitor:
             len(marked), approved_count,
         )
         return list(marked)
+
+    def verify_trust_target(self, selected: NetworkInterface, pnp_identifier: str) -> None:
+        """Recheck the reviewed device and selected capture endpoint without opening it."""
+        if self.is_active() or self.override_active or not selected.approved:
+            raise PermissionError("Stop monitoring and use a policy-approved interface.")
+        matches = [i for i in self.discover_interfaces() if i.approved]
+        current = self.usb_checker.check()
+        if (len(matches) != 1 or matches[0].capture_name != selected.capture_name
+                or not current.approved or not current.device_id or not current.interface_guid
+                or current.device_id.casefold() != pnp_identifier.casefold()
+                or not self._matches_approved_interface(matches[0], set(), current.interface_guid)
+                or self.override_active):
+            raise PermissionError("Adapter changed. Refresh the USB adapter in System and the interface in Network.")
+        if not self.usb_checker.has_device_pin(current):
+            raise PermissionError("The USB policy must specify this exact device ID before trust is granted.")
 
     def start_capture(self, interface: NetworkInterface | str | None = None) -> NetworkInterface:
         """Start asynchronous metadata capture on an explicitly approved interface."""
@@ -573,7 +585,19 @@ class NetworkMonitor:
     def _matches_approved_interface(
         interface: NetworkInterface,
         approved_names: set[str],
+        approved_guid: str = "",
     ) -> bool:
+        if approved_guid:
+            expected = _guid(approved_guid)
+            if not expected:
+                return False
+            capture = _guid(interface.capture_name)
+            reported = _guid(interface.interface_id)
+            if interface.interface_id and reported != expected:
+                return False
+            if interface.capture_name.strip().casefold().startswith("\\device\\npf_"):
+                return capture == expected
+            return (capture or reported) == expected
         candidates = {
             interface.name.strip().casefold(),
             interface.capture_name.strip().casefold(),

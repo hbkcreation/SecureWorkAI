@@ -24,7 +24,8 @@ class EmailTests(unittest.TestCase):
         p = os.path.join(tempfile.mkdtemp(), "c.json")
         ae.save_config(CFG, p)
         self.assertEqual(ae.load_config(p), CFG)
-        self.assertNotIn("password", json.dumps(json.load(open(p))).lower())
+        with open(p, encoding="utf-8") as config_file:
+            self.assertNotIn("password", json.dumps(json.load(config_file)).lower())
         self.assertEqual(ae.load_config("/nonexistent.json"), ae.EmailConfig())
 
     def test_message_has_steps_and_blocks_header_injection(self):

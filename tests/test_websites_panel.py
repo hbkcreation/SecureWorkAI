@@ -61,12 +61,23 @@ class WebsitesPanelTests(unittest.TestCase):
         self.assertFalse(panel.toggle.isChecked())
         self.assertEqual(reg.values["ProxyEnable"], [4, 0])
 
-    def test_removing_last_site_while_on_switches_blocking_off(self):
+    def test_removing_last_site_preserves_enabled_filter(self):
         panel, ctl, reg = self.make()
         ctl.add_site("example.com")
         panel.toggle.setChecked(True)
         panel.remove("example.com")
-        self.assertFalse(ctl.running)
+        self.assertTrue(ctl.running)
+        self.assertFalse(ctl.is_allowed("example.com"))
+        self.assertEqual(reg.values["ProxyEnable"], [4, 1])
+        ctl.shutdown()
+        reopened = wf.WebsiteFilterController(ctl.config_path, ctl.system_proxy)
+        other = WebsitesPanel(reopened, can_manage=lambda: False)
+        other.apply_saved_state()
+        self.assertTrue(reopened.running)
+        other.restore_clicked()
+        other._toggled(False)
+        self.assertTrue(reopened.running)
+        reopened.shutdown()
         self.assertEqual(reg.values["ProxyEnable"], [4, 0])
 
     def test_tamper_signal(self):

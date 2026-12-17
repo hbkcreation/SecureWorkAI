@@ -2,6 +2,7 @@ import json
 import os
 import tempfile
 import unittest
+import sys
 
 from app.security.network_monitor import PacketRecord
 from app.security.rule_ids import ProtocolCounter, RuleBasedIDS
@@ -64,10 +65,16 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(load_workspace_apps(f.name), [])
 
     def test_only_approved_apps_launch(self):
-        approved = [WorkspaceApp("Echo", "true")]
+        approved = [WorkspaceApp("Python", sys.executable)]
         with self.assertRaises(PermissionError):
-            launch(WorkspaceApp("Evil", "true"), approved)
-        launch(approved[0], approved).wait()  # approved & resolvable on PATH
+            launch(WorkspaceApp("Evil", sys.executable), approved)
+        process = launch(approved[0], approved)
+        try:
+            self.assertIsNone(process.poll())
+        finally:
+            if process.poll() is None:
+                process.terminate()
+            process.wait(timeout=5)
 
     def test_loads_config(self):
         with tempfile.NamedTemporaryFile("w", suffix=".json", delete=False) as f:

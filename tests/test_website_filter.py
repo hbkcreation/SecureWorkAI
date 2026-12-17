@@ -76,13 +76,14 @@ class ProxyTests(unittest.TestCase):
         cls.proxy.stop()
         cls.strict.stop()
         cls.origin.shutdown()
+        cls.origin.server_close()
         cls.echo.close()
 
     def raw(self, port, payload: bytes) -> bytes:
         s = socket.create_connection(("127.0.0.1", port), timeout=5)
-        s.sendall(payload)
-        out = b""
         try:
+            s.sendall(payload)
+            out = b""
             while True:
                 chunk = s.recv(4096)
                 if not chunk:
@@ -90,7 +91,8 @@ class ProxyTests(unittest.TestCase):
                 out += chunk
         except socket.timeout:
             pass
-        s.close()
+        finally:
+            s.close()
         return out
 
     def test_allowed_http_is_forwarded_with_clean_request(self):
@@ -208,6 +210,33 @@ class ControllerTests(unittest.TestCase):
         reg = FakeRegistry({"ProxyEnable": [4, 0]})
         sp = wf.SystemProxy(registry=reg, backup_path=d / "b.json")
         return wf.WebsiteFilterController(d / "w.json", sp), reg, d
+
+    def test_revocation_disconnects_only_removed_host(self):
+        from unittest.mock import patch
+        c, _reg, _d = self.make()
+        c.add_site("first.test")
+        c.add_site("second.test")
+        c.enable()
+        self.addCleanup(c.shutdown)
+        def connect(host):
+            local, remote = socket.socketpair()
+            self.addCleanup(remote.close)
+            remote.settimeout(3)
+            browser = socket.create_connection(("127.0.0.1", c.proxy.port), timeout=3)
+            self.addCleanup(browser.close)
+            with patch.object(c.proxy, "_open", return_value=local):
+                browser.sendall(f"CONNECT {host}:443 HTTP/1.1\r\n\r\n".encode())
+                self.assertIn(b"200 Connection Established", browser.recv(4096))
+            return browser, remote
+        first, a = connect("www.first.test")
+        second, b = connect("second.test")
+        self.assertEqual(c.remove_site("first.test"), 1)
+        self.assertEqual(first.recv(1), b"")
+        self.assertEqual(a.recv(1), b"")
+        second.sendall(b"ok")
+        self.assertEqual(b.recv(2), b"ok")
+        self.assertEqual(c.remove_site("second.test"), 1)
+        self.assertEqual(second.recv(1), b"")
 
     def test_add_remove_persist(self):
         c, _reg, d = self.make()
