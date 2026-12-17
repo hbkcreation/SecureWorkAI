@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+node [shape=ellipse]; DB [shape=cylinder,label="D1  SQLite"]; Files [shape=cylinder,label="D2  Snapshots"]; User -> "1  Authenticate" [label="credentials"]; "1  Authenticate" -> DB [label="session"]; "1  Authenticate" -> "2  Authorize" [label="actor"]; "2  Authorize" -> {"3  Observe" "4  Investigate" "5  Maintain"}; "3  Observe" -> DB [label="flows and alerts"]; DB -> "4  Investigate" [label="evidence"]; "4  Investigate" -> DB [label="notes"]; DB -> "5  Maintain" [label="snapshot"]; "5  Maintain" -> Files [label="copy and manifest"];
+}

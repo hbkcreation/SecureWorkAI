@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+User -> "Qt dashboard" -> "Check session and roles"; "Check session and roles" -> {"Workspace" "Database console" "USB policy" "Offline models"}; "USB policy" -> "Scapy metadata" -> {"Rule engine" "Flow aggregation"}; "Rule engine" -> "Alert writer" -> "Optional SMTP"; "Flow aggregation" -> "Live ML blocked" [label="40 gaps"]; "SQLite 5" [shape=cylinder,fillcolor="#ccede7"]; {"Workspace" "Database console" "Alert writer" "Flow aggregation" "Offline models"} -> "SQLite 5"; "SQLite 5" -> "Verified backups";
+}

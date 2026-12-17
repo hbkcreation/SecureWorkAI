@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+subgraph cluster_win { label="Windows x64 user account"; fontname="Arial"; Launcher -> "Private CPython" -> "Qt desktop"; "Qt desktop" -> {"Per-user data" "Local configuration" "Optional assets"}; "Per-user data" -> "Local backups"; "Optional Npcap" -> "Qt desktop"; } "Qt desktop" -> "SMTP provider" [label="optional TLS"];
+}

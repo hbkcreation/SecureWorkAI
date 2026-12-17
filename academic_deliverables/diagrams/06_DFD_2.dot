@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+Detection -> "3.5.1  Check cooldown"; "3.5.1  Check cooldown" -> Suppress [label="repeat"]; "3.5.1  Check cooldown" -> "3.5.2  Enqueue" [label="new signal"]; "3.5.2  Enqueue" -> "Drop counter" [label="full"]; "3.5.2  Enqueue" -> "3.5.3  Validate rule" -> "3.5.4  Deduplicate" -> "D1  Alert"; "D1  Alert" -> "3.6  Notify" [label="persisted evidence"];
+}

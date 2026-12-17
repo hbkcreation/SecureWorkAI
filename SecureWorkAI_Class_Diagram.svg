@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1780" height="910" viewBox="0 0 1780 910" font-family="'Liberation Serif','Times New Roman',serif">
+<defs><marker id="a" markerUnits="userSpaceOnUse" markerWidth="18" markerHeight="18" refX="16" refY="9" orient="auto">
+<path d="M2,2 L16,9 L2,16" fill="none" stroke="#22404F" stroke-width="2.4" stroke-linejoin="miter"/></marker></defs>
+<rect width="1780" height="910" fill="#fff"/>
+<path d="M520,151 H690" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="545" y="122" width="121" height="23" fill="#fff"/><text x="605" y="139" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">authenticates</text></g>
+<path d="M1130,151 H1300" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="1142" y="122" width="145" height="23" fill="#fff"/><text x="1215" y="139" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">verifies adapter</text></g>
+<path d="M300,262 V340" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="306" y="285" width="129" height="23" fill="#fff"/><text x="312" y="302" text-anchor="start" font-size="17" font-style="italic" fill="#22404F">starts / stops</text></g>
+<path d="M520,451 H690" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="536" y="422" width="137" height="23" fill="#fff"/><text x="605" y="439" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">packet metadata</text></g>
+<path d="M1130,451 H1300" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="1155" y="422" width="121" height="23" fill="#fff"/><text x="1215" y="439" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">flow features</text></g>
+<path d="M80,100 H46 V751 H80" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g transform="rotate(-90 26 425)"><rect x="-59" y="408" width="170" height="23" fill="#fff"/><text x="26" y="425" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">enforces app policy</text></g>
+<path d="M520,751 H690" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="545" y="722" width="121" height="23" fill="#fff"/><text x="605" y="739" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">policy events</text></g>
+<path d="M1520,562 V598 H910 V640" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="1167" y="575" width="96" height="23" fill="#fff"/><text x="1215" y="592" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">detections</text></g>
+<path d="M1130,751 H1300" fill="none" stroke="#22404F" stroke-width="2.2" marker-end="url(#a)"/>
+<g><rect x="1155" y="722" width="121" height="23" fill="#fff"/><text x="1215" y="739" text-anchor="middle" font-size="17" font-style="italic" fill="#22404F">stores events</text></g>
+<rect x="80" y="40" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="80" y="40" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="300.0" y="71" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">DesktopController</text>
+<text x="98" y="114" font-size="19" fill="#1B2B33">- activeUser</text>
+<text x="98" y="140" font-size="19" fill="#1B2B33">- monitoringState</text>
+<line x1="80" y1="152" x2="520" y2="152" stroke="#22404F" stroke-width="1.6"/>
+<text x="98" y="180" font-size="19" fill="#1B2B33">+ start()</text>
+<text x="98" y="206" font-size="19" fill="#1B2B33">+ logout()</text>
+<rect x="80" y="218" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="300.0" y="247" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Coordinates UI modules</text>
+<rect x="690" y="40" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="690" y="40" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="910.0" y="71" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">AuthService</text>
+<text x="708" y="114" font-size="19" fill="#1B2B33">- userRepository</text>
+<line x1="690" y1="152" x2="1130" y2="152" stroke="#22404F" stroke-width="1.6"/>
+<text x="708" y="180" font-size="19" fill="#1B2B33">+ authenticate()</text>
+<rect x="690" y="218" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="910.0" y="247" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Uses UserRepository</text>
+<rect x="1300" y="40" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="1300" y="40" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="1520.0" y="71" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">DeviceVerifier</text>
+<text x="1318" y="114" font-size="19" fill="#1B2B33">- devicePolicy</text>
+<line x1="1300" y1="152" x2="1740" y2="152" stroke="#22404F" stroke-width="1.6"/>
+<text x="1318" y="180" font-size="19" fill="#1B2B33">+ inspect()</text>
+<text x="1318" y="206" font-size="19" fill="#1B2B33">+ isApproved()</text>
+<rect x="1300" y="218" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="1520.0" y="247" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Reads DevicePolicy</text>
+<rect x="80" y="340" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="80" y="340" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="300.0" y="371" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">NetworkMonitor</text>
+<text x="98" y="414" font-size="19" fill="#1B2B33">- interface</text>
+<text x="98" y="440" font-size="19" fill="#1B2B33">- isCapturing</text>
+<line x1="80" y1="452" x2="520" y2="452" stroke="#22404F" stroke-width="1.6"/>
+<text x="98" y="480" font-size="19" fill="#1B2B33">+ startCapture()</text>
+<text x="98" y="506" font-size="19" fill="#1B2B33">+ stopCapture()</text>
+<rect x="80" y="518" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="300.0" y="547" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Emits PacketMetadata</text>
+<rect x="690" y="340" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="690" y="340" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="910.0" y="371" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">FlowAggregator</text>
+<text x="708" y="414" font-size="19" fill="#1B2B33">- activeFlows</text>
+<text x="708" y="440" font-size="19" fill="#1B2B33">- idleTimeout</text>
+<line x1="690" y1="452" x2="1130" y2="452" stroke="#22404F" stroke-width="1.6"/>
+<text x="708" y="480" font-size="19" fill="#1B2B33">+ update()</text>
+<text x="708" y="506" font-size="19" fill="#1B2B33">+ expire()</text>
+<rect x="690" y="518" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="910.0" y="547" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Creates FlowFeatures</text>
+<rect x="1300" y="340" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="1300" y="340" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="1520.0" y="371" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">DetectionService</text>
+<text x="1318" y="414" font-size="19" fill="#1B2B33">- rules</text>
+<text x="1318" y="440" font-size="19" fill="#1B2B33">- compatibleModel</text>
+<line x1="1300" y1="452" x2="1740" y2="452" stroke="#22404F" stroke-width="1.6"/>
+<text x="1318" y="480" font-size="19" fill="#1B2B33">+ applyRules()</text>
+<text x="1318" y="506" font-size="19" fill="#1B2B33">+ scoreCompatible()</text>
+<rect x="1300" y="518" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="1520.0" y="547" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Rule and ML paths distinct</text>
+<rect x="80" y="640" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="80" y="640" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="300.0" y="671" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">ApplicationPolicy</text>
+<text x="98" y="714" font-size="19" fill="#1B2B33">- allowedApps</text>
+<line x1="80" y1="752" x2="520" y2="752" stroke="#22404F" stroke-width="1.6"/>
+<text x="98" y="780" font-size="19" fill="#1B2B33">+ isAllowed()</text>
+<text x="98" y="806" font-size="19" fill="#1B2B33">+ inspectRunning()</text>
+<rect x="80" y="818" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="300.0" y="847" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Launcher policy only</text>
+<rect x="690" y="640" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="690" y="640" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="910.0" y="671" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">AlertService</text>
+<text x="708" y="714" font-size="19" fill="#1B2B33">- recentAlerts</text>
+<line x1="690" y1="752" x2="1130" y2="752" stroke="#22404F" stroke-width="1.6"/>
+<text x="708" y="780" font-size="19" fill="#1B2B33">+ create()</text>
+<text x="708" y="806" font-size="19" fill="#1B2B33">+ deduplicate()</text>
+<rect x="690" y="818" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="910.0" y="847" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Stores event</text>
+<rect x="1300" y="640" width="440" height="222" fill="#fff" stroke="#22404F" stroke-width="2.2"/>
+<rect x="1300" y="640" width="440" height="46" fill="#DCE8EE" stroke="#22404F" stroke-width="2.2"/>
+<text x="1520.0" y="671" text-anchor="middle" font-size="24" font-weight="bold" fill="#10242E">EventRepository</text>
+<text x="1318" y="714" font-size="19" fill="#1B2B33">- backend</text>
+<line x1="1300" y1="752" x2="1740" y2="752" stroke="#22404F" stroke-width="1.6"/>
+<text x="1318" y="780" font-size="19" fill="#1B2B33">+ append()</text>
+<text x="1318" y="806" font-size="19" fill="#1B2B33">+ query()</text>
+<rect x="1300" y="818" width="440" height="44" fill="#F4F6F7" stroke="#22404F" stroke-width="2.2"/>
+<text x="1520.0" y="847" text-anchor="middle" font-size="17.5" font-style="italic" fill="#3B4F5A">Local/server adapters</text>
+</svg>

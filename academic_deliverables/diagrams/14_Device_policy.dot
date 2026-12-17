@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+Observe -> "Hash identifiers" -> Inventory -> "Evaluate matches"; "Evaluate matches" -> "Priority then restrictive tie"; "Priority then restrictive tie" -> "Decision history"; "Decision history" -> "Capture checks"; "Capture checks" -> Eligible [label="trusted, approved and allowed"]; "Capture checks" -> Denied [label="missing or restricted"];
+}

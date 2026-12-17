@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=LR];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+User -> LoginWindow [label="1 Submit"]; LoginWindow -> IdentityService [label="2 Select authority"]; IdentityService -> SQLite [label="3 Read account"]; SQLite -> IdentityService [label="4 Status and digest"]; IdentityService -> Argon2id [label="5 Verify"]; IdentityService -> SQLite [label="6 Record outcome and session digest on success"]; IdentityService -> Dashboard [label="7 Authenticated actor"]; IdentityService -> LoginWindow [label="Failure"];
+}

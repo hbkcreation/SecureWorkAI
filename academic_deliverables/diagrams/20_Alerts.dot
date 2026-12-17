@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+New -> Acknowledged -> Investigation; New -> Investigation; {Acknowledged Investigation} -> Resolved [label="reason"]; {New Acknowledged Investigation} -> "False positive" [label="reason"]; New -> Assignment [style=dashed]; Investigation -> Notes [style=dashed];
+}

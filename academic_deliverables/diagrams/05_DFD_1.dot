@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+Approved -> "3.1  Capture" [label="adapter"]; "3.1  Capture" -> "3.2  Queue" [label="metadata"]; "3.2  Queue" -> "3.3  Aggregate" -> "D1  Flow records"; "3.2  Queue" -> "3.4  Detect" -> "3.5  Persist rule"; "3.5  Persist rule" -> "D1  Alerts"; "3.5  Persist rule" -> "3.6  Notify" -> "D1  Attempts"; "3.3  Aggregate" -> "Eligibility review" [label="features"];
+}

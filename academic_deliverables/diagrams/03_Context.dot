@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=LR];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+SW [label="SecureWork AI",shape=ellipse,fillcolor="#ccede7"]; "Account holder" -> SW [label="credentials, actions"]; SW -> "Account holder" [label="status and decisions"]; "Windows host" -> SW [label="adapter metadata"]; "Owner assets" -> SW [label="local test partition and model"]; SW -> "Approved process" [label="launch"]; SW -> "SMTP provider" [label="optional notification"]; SW -> Operator [label="audit and recovery status"];
+}

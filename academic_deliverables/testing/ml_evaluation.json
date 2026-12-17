@@ -1,0 +1,114 @@
+[
+  {
+    "model": "securework_ids.joblib",
+    "classifier": "RandomForestClassifier",
+    "features": 42,
+    "train": 175341,
+    "test": 82332,
+    "labels": [
+      0,
+      1
+    ],
+    "train_counts": [
+      56000,
+      119341
+    ],
+    "test_counts": [
+      37000,
+      45332
+    ],
+    "matrix": [
+      [
+        29795,
+        7205
+      ],
+      [
+        1075,
+        44257
+      ]
+    ],
+    "accuracy": 0.8994315697420201,
+    "precision": 0.8599937818195951,
+    "recall": 0.9762860672372717,
+    "f1": 0.914457507696758,
+    "fpr": 0.19472972972972974,
+    "fnr": 0.023713932762728315,
+    "auc": 0.9844208115620253,
+    "seconds": 0.575144000002183,
+    "overlap": 8541,
+    "conflicts": 296,
+    "train_duplicates": 74301,
+    "test_duplicates": 28386,
+    "unseen_accuracy": 0.8938623951430391,
+    "sample": 0,
+    "classification": "Attack",
+    "confidence": 0.7179296448638133
+  },
+  {
+    "model": "live_synthetic_rf.joblib",
+    "classifier": "RandomForestClassifier",
+    "features": 12,
+    "train": 15000,
+    "test": 5000,
+    "labels": [
+      "normal",
+      "port_scan",
+      "dos_flood",
+      "data_exfiltration"
+    ],
+    "train_counts": [
+      6000,
+      3000,
+      3000,
+      3000
+    ],
+    "test_counts": [
+      2000,
+      1000,
+      1000,
+      1000
+    ],
+    "matrix": [
+      [
+        2000,
+        0,
+        0,
+        0
+      ],
+      [
+        0,
+        1000,
+        0,
+        0
+      ],
+      [
+        0,
+        0,
+        1000,
+        0
+      ],
+      [
+        0,
+        0,
+        0,
+        1000
+      ]
+    ],
+    "accuracy": 1.0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "f1": 1.0,
+    "fpr": 0.0,
+    "fnr": 0.0,
+    "auc": null,
+    "seconds": 0.04386589999921853,
+    "overlap": 0,
+    "conflicts": 0,
+    "train_duplicates": 0,
+    "test_duplicates": 0,
+    "unseen_accuracy": 1.0,
+    "sample": 0,
+    "classification": "dos_flood",
+    "confidence": 1.0
+  }
+]

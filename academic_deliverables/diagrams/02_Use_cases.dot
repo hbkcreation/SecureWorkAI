@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=LR];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+node [shape=ellipse]; Admin [shape=box]; Analyst [shape=box]; Auditor [shape=box]; User [shape=box]; Admin -> {"Manage users" "Set policies" "Configure email" "Approve apps" "Recover database" "Launch approved app" "Investigate" "Review audit" "Monitor"}; Analyst -> {"Monitor" "Investigate" "Evaluate offline"}; Admin -> "Evaluate offline"; User -> "Launch approved app"; Auditor -> {"Review audit" "View alerts"}; Analyst -> "View alerts";
+}

@@ -1,0 +1,6 @@
+digraph G {
+graph [bgcolor="white",pad=0.25,ranksep=.48,nodesep=.32,rankdir=TB];
+node [fontname="Arial",fontsize=15,color="#a5bdc9",fillcolor="#eef4f9",fontcolor="#143050",style="rounded,filled",shape=box,margin="0.18,0.13"];
+edge [fontname="Arial",fontsize=11,color="#377880",fontcolor="#28565e",arrowsize=.7];
+Desktop -> {Identity GUI Scheduler}; GUI -> {Console Capture Workspace}; Console -> {Maintenance Devices Alerts}; Capture -> {Devices Alerts}; Alerts -> SMTP; Scheduler -> Maintenance; {Maintenance Devices Alerts Workspace Identity} -> SQLite; GUI -> "Offline evaluator" -> "Hash verifier";
+}
